@@ -71,6 +71,12 @@ interface Platform {
     /** A soft "ding-ding" when a bank payment arrives ([volume] 0–100 %); one [beep] where not supported. */
     fun playChime(volume: Int) { beep() }
 
+    /**
+     * Shares a picture with a text (the staff rota to the WhatsApp group): Android opens the share sheet,
+     * Windows saves the PNG and copies the text. False when nothing could be shared.
+     */
+    fun shareImage(image: androidx.compose.ui.graphics.ImageBitmap, fileName: String, text: String): Boolean = false
+
     /** Android: the till can keep fetching orders and ringing with the screen off (a foreground service). */
     val canWatchInBackground: Boolean get() = false
 

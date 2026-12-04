@@ -1,5 +1,6 @@
 package cz.flos.desktop
 
+import androidx.compose.ui.graphics.toAwtImage
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -121,6 +122,15 @@ class DesktopPlatform(override val dataDir: File) : Platform {
     override fun decodeImage(bytes: ByteArray): androidx.compose.ui.graphics.ImageBitmap? = runCatching {
         org.jetbrains.skia.Image.makeFromEncoded(bytes).toComposeImageBitmap()
     }.getOrNull()
+
+    override fun shareImage(image: androidx.compose.ui.graphics.ImageBitmap, fileName: String, text: String): Boolean = runCatching {
+        val dir = java.io.File(System.getProperty("user.home"), "Flos").apply { mkdirs() }
+        val file = java.io.File(dir, fileName)
+        javax.imageio.ImageIO.write(image.toAwtImage(), "png", file)
+        java.awt.Toolkit.getDefaultToolkit().systemClipboard.setContents(java.awt.datatransfer.StringSelection(text), null)
+        runCatching { java.awt.Desktop.getDesktop().open(dir) }
+        Unit
+    }.isSuccess
 
     override fun beep() { runCatching { java.awt.Toolkit.getDefaultToolkit().beep() } }
 

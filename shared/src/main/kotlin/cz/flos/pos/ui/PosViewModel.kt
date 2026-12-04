@@ -1129,6 +1129,9 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
             epc = epc, eurRate = epc?.let { rate }, parts = if (mixed) parts else emptyList())
         val drawer = s.openDrawer && (payment == PaymentMethod.CASH || sale.cashPart > 0)
         if (bankConfirmed != null && sale.tip > 0) recordTipInEet(sale.copy(id = saleId), sale.tip)
+        // More printers: a copy of the receipt, and a kitchen ticket for a counter sale paid at once.
+        if (print ?: s.autoPrint) printProfiles(receipt = receipt)
+        if (order == null) printProfiles(paidCart = cart, title = number.takeLast(6), note = "")
         if (print ?: s.autoPrint) printBlocks(ReceiptLayout(s.paperWidth.chars).layout(s.business, receipt), tr("Účtenka %s vytištěna", number), drawer)
         else {
             if (drawer) openDrawer()
@@ -1195,9 +1198,97 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
         val doc = Receipt((sale.orderNumber ?: 0).toString(), opened, sale.cashier, cart, PaymentMethod.CARD, qr = qr, note = sale.note,
             kind = DocumentKind.ORDER)
         printBlocks(ReceiptLayout(s.paperWidth.chars).layout(s.business, doc), tr("Objednávka vytištěna"))
+        printProfiles(orderCart = cart, title = sale.tableName?.let { tr("Stůl %s", it) } ?: tr("Obj. %d", sale.orderNumber ?: 0),
+            table = sale.tableName, waiter = sale.cashier, note = sale.note,
+            time = opened.format(java.time.format.DateTimeFormatter.ofPattern("H:mm")))
     }
 
     fun reprintOrder(sw: SaleWithItems) = printOrder(sw.sale, sw.toCart())
+
+    // ---- More printers (kitchen, bar, a second receipt printer) ----
+    val printerProfiles: StateFlow<List<cz.flos.core.PrinterProfile>> = settings.map { cz.flos.core.PrinterProfile.parse(it.printerProfilesJson) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, cz.flos.core.PrinterProfile.parse(settings.value.printerProfilesJson))
+
+    fun savePrinterProfiles(list: List<cz.flos.core.PrinterProfile>) =
+        updateSettings { it.copy(printerProfilesJson = cz.flos.core.PrinterProfile.encode(list)) }
+
+    /** The settings that send to this profile's printer (the main printer's settings with its connection). */
+    private fun settingsFor(p: cz.flos.core.PrinterProfile): AppSettings {
+        val s = settings.value
+        val type = cz.flos.pos.print.PrinterType.entries.firstOrNull { it.name == p.type } ?: s.printerType
+        return s.copy(printerType = type, printerAddress = p.address, printerHost = p.host, printerPort = p.port, printerName = p.name)
+    }
+
+    private fun categoryOf(productId: Long): String? =
+        products.value.firstOrNull { it.id == productId }?.categoryId?.let { id -> categories.value.firstOrNull { it.id == id }?.name }
+
+    /**
+     * Sends to the extra printers: [orderCart] as a kitchen/bar ticket (only that printer's categories),
+     * [paidCart] the same for a counter sale paid at once, [receipt] as a copy on second receipt printers.
+     * A printer that fails hands its job to its backup printer.
+     */
+    private fun printProfiles(
+        orderCart: Cart? = null, paidCart: Cart? = null, receipt: Receipt? = null,
+        title: String = "", table: String? = null, waiter: String = "", note: String = "", time: String = "",
+    ) {
+        val all = printerProfiles.value
+        val list = all.filter { it.enabled }
+        if (list.isEmpty()) return
+        val s = settings.value
+        val clock = time.ifBlank { LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("H:mm")) }
+        for (p in list) {
+            val blocks: List<ReceiptBlock> = when {
+                receipt != null && p.printsReceipts -> ReceiptLayout(p.paper.chars).layout(s.business, receipt)
+                orderCart != null && p.printsOrders || paidCart != null && p.printsPaidSales -> {
+                    val cart = orderCart ?: paidCart!!
+                    val lines = cart.items.filter { p.takes(categoryOf(it.productId)) }
+                        .map { cz.flos.core.TicketLine(it.name, it.quantity, categoryOf(it.productId).orEmpty(), it.gross - it.discount) }
+                    if (lines.isEmpty()) continue
+                    cz.flos.core.KitchenTicket.layout(p, title, lines, table, waiter, clock, note)
+                }
+                else -> continue
+            }
+            sendToProfile(p, blocks, all)
+        }
+    }
+
+    private fun sendToProfile(p: cz.flos.core.PrinterProfile, blocks: List<ReceiptBlock>, all: List<cz.flos.core.PrinterProfile>, test: Boolean = false) {
+        viewModelScope.launch {
+            val bytes = EscPosEncoder(p.paper, p.printerCharset, nativeQr = settings.value.printerNativeQr).encode(blocks, cut = p.cut)
+            val beep = if (p.beep) byteArrayOf(0x1B, 0x42, 2, 2) else ByteArray(0)
+            val job = bytes + beep
+            val result = runCatching { repeat(p.copies.coerceIn(1, 5)) { printer.print(settingsFor(p), job) } }
+            if (result.isSuccess) { if (test) _messages.tryEmit(tr("Zkušební tisk odeslán")); return@launch }
+            val backup = all.firstOrNull { it.id == p.backupId && it.id != p.id && it.enabled }
+            if (backup != null && runCatching { printer.print(settingsFor(backup), job) }.isSuccess) {
+                _messages.tryEmit(tr("Tiskárna %s neodpovídá, vytištěno na %s.", p.name, backup.name))
+            } else _messages.tryEmit(tr("Tiskárna %s: tisk se nezdařil (%s)", p.name, result.exceptionOrNull()?.message ?: ""))
+        }
+    }
+
+    /** Test page of one printer: its name, a Czech sentence with every accent, and a sample ticket. */
+    fun testPrintProfile(p: cz.flos.core.PrinterProfile) {
+        val blocks = buildList {
+            add(ReceiptBlock.Line(p.name, Align.CENTER, bold = true, large = true))
+            add(ReceiptBlock.Line(tr("Zkušební tisk Flos"), Align.CENTER))
+            add(ReceiptBlock.Line(cz.flos.core.KitchenTicket.CZECH_TEST))
+            add(ReceiptBlock.Line("${p.paperMm} mm · ${p.charset}", Align.CENTER))
+            add(ReceiptBlock.Separator)
+            addAll(cz.flos.core.KitchenTicket.layout(p, "Obj. 1", listOf(cz.flos.core.TicketLine("Margherita · bez bazalky", 2.0, "Pizza", 30000))))
+        }
+        sendToProfile(p, blocks, printerProfiles.value, test = true)
+    }
+
+    /** "Test češtiny" for the main printer: shows whether the chosen code page prints č, ř, ů. */
+    fun testCzech() {
+        val s = settings.value
+        printBlocks(listOf(
+            ReceiptBlock.Line(tr("Test češtiny"), Align.CENTER, bold = true),
+            ReceiptBlock.Line(cz.flos.core.KitchenTicket.CZECH_TEST),
+            ReceiptBlock.Line(s.charset.label, Align.CENTER),
+            ReceiptBlock.Feed(3),
+        ), tr("Zkušební tisk odeslán"))
+    }
 
     // ---- Ringing for new orders and when orders are taken (ordering hours, "stop orders") ----
     private val _ringing = MutableStateFlow(false)
@@ -1950,6 +2041,75 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
     }
 
     // ---- Cash drawer and shifts ----
+    /** A shift: from the previous close (or the first sale) to its own close; [to] null = the shift running now. */
+    data class ShiftSpan(val from: Long, val to: Long?, val counted: Long? = null, val expected: Long? = null, val cashier: String = "")
+
+    /** All shifts, newest first, for "Uzávěrky směn". */
+    suspend fun shiftSpans(): List<ShiftSpan> = withContext(Dispatchers.IO) {
+        val closes = cashDao.allCloses()
+        val out = mutableListOf<ShiftSpan>()
+        var prev = 0L
+        for (c in closes) {
+            // The start is when the shift really began: its change money, else the first sale after the last close.
+            val start = cashDao.firstFloatAfter(prev)?.at?.takeIf { it < c.at } ?: firstSaleAfter(prev, c.at) ?: prev
+            out += ShiftSpan(start, c.at, c.amount, c.expected, c.cashier)
+            prev = c.at
+        }
+        val runningStart = cashDao.firstFloatAfter(prev)?.at ?: firstSaleAfter(prev, Long.MAX_VALUE)
+        if (runningStart != null) out += ShiftSpan(runningStart, null)
+        out.reversed()
+    }
+
+    private suspend fun firstSaleAfter(from: Long, to: Long): Long? =
+        salesDao.between(from + 1, to).filter { it.sale.status == SaleStatus.PAID.name }.minOfOrNull { it.sale.createdAt }
+
+    /** The closing report of one shift: by document type, payment method, items and category. */
+    suspend fun shiftReport(span: ShiftSpan): cz.flos.core.ShiftReport = withContext(Dispatchers.IO) {
+        val zone = ZoneId.systemDefault()
+        val to = span.to ?: System.currentTimeMillis()
+        val sales = salesDao.between(span.from, to + 1).filter { it.sale.status == SaleStatus.PAID.name }
+        val all = catalog.allProducts().associateBy { it.id }
+        val cats = categories.value.associateBy { it.id }
+        val rows = sales.map { sw ->
+            val cart = sw.toCart()
+            cz.flos.core.ShiftSale(
+                total = sw.sale.received - sw.sale.tip, payment = sw.sale.paymentMethod ?: PaymentMethod.CASH,
+                parts = if (sw.sale.isMixed) sw.sale.parts else emptyList(), cancelled = sw.sale.cancelled,
+                items = cart.items.map { i ->
+                    cz.flos.core.ShiftItem(i.name, i.quantity, i.gross - i.discount, i.vatRate,
+                        all[i.productId]?.categoryId?.let { cats[it]?.name }.orEmpty())
+                },
+            )
+        }
+        cz.flos.core.ShiftReport.of(LocalDateTime.ofInstant(Instant.ofEpochMilli(span.from), zone),
+            span.to?.let { LocalDateTime.ofInstant(Instant.ofEpochMilli(it), zone) }, rows)
+    }
+
+    fun printShiftReport(r: cz.flos.core.ShiftReport) {
+        val s = settings.value
+        printBlocks(r.layout(s.business, s.paperWidth.chars), tr("Uzávěrka vytištěna"))
+    }
+
+    /** "Otevřít směnu": the change money put in the drawer at the start. */
+    fun openShift(float: Long) = cashMovement(CashKind.FLOAT, float.coerceAtLeast(1), tr("Otevření směny"))
+
+    // ---- Staff rota (Rozpis směn) ----
+    val schedule: StateFlow<cz.flos.core.StaffSchedule> = settings.map { cz.flos.core.StaffSchedule.parse(it.staffScheduleJson) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, cz.flos.core.StaffSchedule.parse(settings.value.staffScheduleJson))
+
+    private fun saveSchedule(next: cz.flos.core.StaffSchedule) =
+        updateSettings { it.copy(staffScheduleJson = cz.flos.core.StaffSchedule.encode(next.pruned(LocalDate.now()))) }
+
+    fun setStaffShift(day: LocalDate, staff: String, from: String, to: String, note: String = "") {
+        if (!allow(cz.flos.core.Permission.SETTINGS)) return
+        saveSchedule(schedule.value.set(day, staff, from, to, note, System.currentTimeMillis()))
+    }
+
+    fun markScheduleShared(monday: LocalDate) = saveSchedule(schedule.value.markShared(monday, System.currentTimeMillis()))
+
+    /** People on the rota: everyone who serves plus names already used in the rota. */
+    fun rotaNames(): List<String> = (waiterNames() + schedule.value.shifts.map { it.staff }).filter { it.isNotBlank() }.distinct()
+
     fun cashMovement(kind: CashKind, amount: Long, note: String) = viewModelScope.launch {
         if (!allow(cz.flos.core.Permission.CASH_MOVES)) return@launch
         if (amount <= 0) return@launch

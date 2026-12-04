@@ -214,6 +214,12 @@ data class AppSettings(
     val orderAlarmVolume: Int = 100,
     /** Android: keep checking for orders and ring also with the screen off (a notification stays shown). */
     val orderBackground: Boolean = false,
+    /** More printers (kitchen, bar, second receipt printer) as JSON, see cz.flos.core.PrinterProfile. */
+    val printerProfilesJson: String = "",
+    /** The till opens on the home screen with big tiles (otherwise straight on Prodej). */
+    val startOnHome: Boolean = true,
+    /** Staff rota (Rozpis směn) as JSON, see cz.flos.core.StaffSchedule. */
+    val staffScheduleJson: String = "",
     /** Menu numbers left out of names on every print ("25. Tutta Fresca" prints "Tutta Fresca"). */
     val printStripNumbers: Boolean = true,
     /** The clearer receipt: bigger item names, "2 ks x" lines, big total, KOPIE banner, number/time/till at the bottom. */
@@ -436,6 +442,9 @@ class SettingsStore(private val prefs: KeyValueStore) {
             orderAlarmSound = str("orderAlarmSound", d.orderAlarmSound),
             orderAlarmVolume = int("orderAlarmVolume", d.orderAlarmVolume).coerceIn(10, 100),
             orderBackground = bool("orderBackground", d.orderBackground),
+            printerProfilesJson = str("printerProfilesJson", d.printerProfilesJson),
+            startOnHome = bool("startOnHome", d.startOnHome),
+            staffScheduleJson = str("staffScheduleJson", d.staffScheduleJson),
             printStripNumbers = bool("printStripNumbers", d.printStripNumbers),
             receiptModern = bool("receiptModern", d.receiptModern),
             weightSaleButton = bool("weightSaleButton", d.weightSaleButton),
@@ -638,6 +647,9 @@ class SettingsStore(private val prefs: KeyValueStore) {
                 "orderAlarmSound" to s.orderAlarmSound,
                 "orderAlarmVolume" to s.orderAlarmVolume.toString(),
                 "orderBackground" to s.orderBackground.toString(),
+                "printerProfilesJson" to s.printerProfilesJson,
+                "startOnHome" to s.startOnHome.toString(),
+                "staffScheduleJson" to s.staffScheduleJson,
                 "printStripNumbers" to s.printStripNumbers.toString(),
                 "receiptModern" to s.receiptModern.toString(),
                 "weightSaleButton" to s.weightSaleButton.toString(),

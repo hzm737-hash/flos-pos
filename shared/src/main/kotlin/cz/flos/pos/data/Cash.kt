@@ -49,6 +49,14 @@ interface CashDao {
 
     @Query("SELECT * FROM cash_movements WHERE kind = 'CLOSE' ORDER BY at DESC LIMIT :limit")
     fun closes(limit: Int = 30): Flow<List<CashMovementEntity>>
+
+    /** Every shift close, oldest first (the list of shifts and their reports). */
+    @Query("SELECT * FROM cash_movements WHERE kind = 'CLOSE' ORDER BY at")
+    suspend fun allCloses(): List<CashMovementEntity>
+
+    /** Change money put in at the start of a shift ("Otevřít směnu"), oldest first. */
+    @Query("SELECT * FROM cash_movements WHERE kind = 'FLOAT' AND at > :since ORDER BY at LIMIT 1")
+    suspend fun firstFloatAfter(since: Long): CashMovementEntity?
 }
 
 /** Cash in the drawer during the current shift. All amounts in haléře. */
