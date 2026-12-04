@@ -230,6 +230,7 @@ class BackOfficeSync(
                 payment = sw.sale.payment, cashier = sw.sale.cashier, discountPercent = sw.sale.discountPercent,
                 cancelled = sw.sale.cancelled, stornoNumber = sw.sale.stornoNumber, eetStatus = record?.status?.name, eetPok = record?.pok,
                 items = sw.items.map { BoSaleItem(remoteIds[it.productId], it.name, it.unitPrice, it.vatPercent, it.quantity, it.discountPercent) },
+                paymentParts = sw.sale.paymentParts, bankStatus = sw.sale.bankStatus,
             )
         }
         withContext(Dispatchers.IO) { c.uploadSales(payload) }

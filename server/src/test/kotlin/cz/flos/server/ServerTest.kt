@@ -181,6 +181,20 @@ class ServerTest {
         assertTrue(items, items.contains("2027-000004;Pivo;0,5;"))
         val pohoda2 = client.get("/api/v1/export/pohoda.xml?from=$today") { bearerAuth(token) }.bodyAsText()
         assertTrue(pohoda2.contains("<pro:quantity>0.5</pro:quantity>"))
+
+        // Mixed payment (vouchers + QR not yet on the account), then the till changes a receipt's payment afterwards.
+        val mixed = SaleDto(number = "2027-000005", createdAt = now, total = 20000, payment = "MEAL_VOUCHER", cashier = "Eva",
+            items = listOf(SaleItemDto(beer.id, "Pivo", 5000, 21, 4.0)), paymentParts = "MEAL_VOUCHER:15000,QR_TRANSFER:5000", bankStatus = "WAITING")
+        client.postJson("/api/v1/device/sales", SalesUpload(listOf(mixed, half.copy(payment = "CARD"))), dt)
+        val csv2 = client.get("/api/v1/export/sales.csv?from=$today") { bearerAuth(token) }.bodyAsText()
+        assertTrue(csv2.lines().first(), csv2.lines().first().endsWith("Hotově;Kartou;QR platba;Převod;Stravenky;Faktura;Potvrzeno bankou"))
+        val mixedRow = csv2.lines().first { it.contains("2027-000005") }
+        assertTrue(mixedRow, mixedRow.contains("Stravenky + QR platba") && mixedRow.endsWith(";;;50,00;;150,00;;ne"))
+        val changedRow = csv2.lines().first { it.contains("2027-000004") }
+        assertTrue(changedRow, changedRow.contains(";Kartou;") && changedRow.endsWith(";;29,50;;;;;"))
+        val pohoda3 = client.get("/api/v1/export/pohoda.xml?from=$today") { bearerAuth(token) }.bodyAsText()
+        assertTrue(pohoda3, pohoda3.contains("Platba: Stravenky + QR platba (Stravenky 150,00 Kč, QR platba 50,00 Kč), potvrzeno bankou: ne"))
+        javax.xml.parsers.DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(pohoda3.byteInputStream())
     }
 
     @Test fun staffPinAttendanceAndApiKeys() = run { client ->

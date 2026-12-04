@@ -51,6 +51,7 @@ import javax.crypto.spec.PBEKeySpec
     val number: String, val createdAt: Long, val total: Long, val received: Long, val payment: String, val cashier: String = "",
     val discountPercent: Int = 0, val cancelled: Boolean = false, val stornoNumber: String? = null, val eetStatus: String? = null,
     val eetPok: String? = null, val items: List<BoSaleItem> = emptyList(),
+    val paymentParts: String? = null, val bankStatus: String? = null,
 )
 @Serializable data class BoUploadResult(val accepted: Int = 0, val updated: Int = 0, val serverTime: Long = 0)
 @Serializable data class BoClock(val userId: Long, val name: String, val action: String, val time: Long)

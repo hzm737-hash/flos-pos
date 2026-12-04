@@ -1139,6 +1139,8 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
         /** The bank already confirmed this amount (a web order paid with the QR code on its ticket). */
         bankConfirmed: Long? = null,
         print: Boolean? = null,
+        /** False for a receipt that replaces another one: the kitchen already has the order. */
+        kitchen: Boolean = true,
     ) {
         val s = settings.value
         val mixed = parts.size > 1
@@ -1197,7 +1199,7 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
         if (bankConfirmed != null && sale.tip > 0) recordTipInEet(sale.copy(id = saleId), sale.tip)
         // More printers: a copy of the receipt, and a kitchen ticket for a counter sale paid at once.
         if (print ?: s.autoPrint) printProfiles(receipt = receipt)
-        if (order == null) printProfiles(paidCart = cart, title = number.takeLast(6), note = "")
+        if (order == null && kitchen) printProfiles(paidCart = cart, title = number.takeLast(6), note = "")
         if (print ?: s.autoPrint) printBlocks(ReceiptLayout(s.paperWidth.chars).layout(s.business, receipt), tr("Účtenka %s vytištěna", number), drawer)
         else {
             if (drawer) openDrawer()
@@ -1903,6 +1905,10 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
      */
     fun cancelSale(sw: SaleWithItems, reason: String = "") = viewModelScope.launch {
         if (!allow(cz.flos.core.Permission.STORNO)) return@launch
+        cancelNow(sw, reason)
+    }
+
+    private suspend fun cancelNow(sw: SaleWithItems, reason: String) {
         audit(tr("Storno účtenky %s (%s)", sw.sale.number, Money.format(sw.sale.received)), reason)
         val s = settings.value
         val now = LocalDateTime.now()
@@ -1920,6 +1926,75 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
                 eet = sent?.let(::eetInfo), stornoOf = sw.sale.number)
             printBlocks(ReceiptLayout(s.paperWidth.chars).layout(s.business, doc), tr("Storno doklad vytištěn"))
         }
+    }
+
+    // ---- Changing a past receipt ----
+
+    /**
+     * Whether changing the payment method of [sw] needs a storno and a new receipt: always when
+     * the sale was recorded in EET (the tax administration keeps what was sent), or when the new
+     * method would have to be recorded now. Otherwise the receipt is changed in place.
+     */
+    suspend fun paymentChangeNeedsNewReceipt(sw: SaleWithItems, method: PaymentMethod): Boolean =
+        eetDao.forSale(sw.sale.id).any { !it.storno } || (settings.value.eetEnabled && method.eet && sw.sale.paymentMethod?.eet == false)
+
+    /**
+     * Changes how a paid receipt was paid (cash → QR and so on). The change is written to the
+     * record with who, when and the old method; reports, shift totals and bank matching follow
+     * the receipt. When the receipt is in EET it is cancelled (storno) and a new receipt with the
+     * same items and the new method is made in one step.
+     */
+    fun changePayment(sw: SaleWithItems, method: PaymentMethod, reason: String, print: Boolean) = viewModelScope.launch {
+        if (!allow(cz.flos.core.Permission.STORNO)) return@launch
+        val old = sw.sale
+        if (!old.isPaid || old.cancelled || old.isRefund) return@launch
+        if (old.paymentMethod == method && !old.isMixed) return@launch
+        val oldLabel = if (old.isMixed) old.parts.joinToString(" + ") { tr(it.method.label) + " " + Money.format(it.amount) }
+            else tr(old.paymentMethod?.label ?: old.payment)
+        logChange(tr("Účtenka %s: platba změněna z „%s“ na „%s“", old.number, oldLabel, tr(method.label)), reason)
+        if (paymentChangeNeedsNewReceipt(sw, method)) {
+            cancelNow(sw, reason.ifBlank { tr("Změna způsobu platby") })
+            pay(null, sw.toCart(), method, cashGiven = null, table = old.tableName, service = old.serviceType, print = print, kitchen = false)
+            return@launch
+        }
+        val s = settings.value
+        val transfer = method == PaymentMethod.QR_TRANSFER || method == PaymentMethod.BANK_TRANSFER
+        val wasTransfer = old.transferStatus != null
+        val received = if (method == PaymentMethod.CASH) Money.roundToCrowns(old.total) else old.total
+        val vs = old.variableSymbol ?: variableSymbolOf(old.number)
+        val changed = old.copy(
+            payment = method.name, paymentParts = null, cashPart = 0,
+            cashGiven = if (method == PaymentMethod.CASH) old.cashGiven else null,
+            received = received,
+            variableSymbol = if (transfer) vs else null,
+            bankStatus = when {
+                !transfer -> null
+                wasTransfer -> old.bankStatus
+                else -> TransferStatus.WAITING.name
+            },
+            bankPaid = if (transfer) old.bankPaid else 0,
+            bankConfirmedAt = if (transfer) old.bankConfirmedAt else null,
+            uploaded = false,
+        )
+        salesDao.update(changed)
+        if (transfer && changed.bankStatus == TransferStatus.WAITING.name && s.bankSource != BankSource.OFF)
+            viewModelScope.launch { runCatching { flos.bank.rematch() }.onSuccess { report(it, silent = true) } }
+        _messages.tryEmit(tr("Účtenka %s: platba změněna na „%s“", old.number, tr(method.label)))
+        if (print) reprint(SaleWithItems(changed, sw.items))
+    }
+
+    /** A change of a past receipt is always written down (who, when, what), not only with "Důvod storna" switched on. */
+    private suspend fun logChange(what: String, reason: String) {
+        val text = what + (reason.trim().takeIf { it.isNotEmpty() }?.let { "\n" + tr("Důvod: %s", it) } ?: "")
+        noteDao.upsert(cz.flos.pos.data.NoteEntity(target = cz.flos.pos.data.NoteTarget.AUDIT.name, text = text,
+            createdAt = System.currentTimeMillis(), author = settings.value.cashier))
+    }
+
+    /** Wrong items or prices on a paid receipt: storno now, then the same items go back to the cart to be sold again correctly. */
+    fun correctItems(sw: SaleWithItems, reason: String) = viewModelScope.launch {
+        if (!allow(cz.flos.core.Permission.STORNO)) return@launch
+        logChange(tr("Účtenka %s: oprava položek (storno a nový doklad)", sw.sale.number), reason)
+        cancelNow(sw, reason.ifBlank { tr("Oprava položek") })
     }
 
     // ---- Refunds of single items ----

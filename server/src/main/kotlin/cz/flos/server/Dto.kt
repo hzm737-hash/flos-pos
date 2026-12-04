@@ -74,6 +74,10 @@ import kotlinx.serialization.Serializable
     val received: Long = total, val payment: String, val cashier: String = "", val discountPercent: Int = 0,
     val cancelled: Boolean = false, val stornoNumber: String? = null, val eetStatus: String? = null, val eetPok: String? = null,
     val items: List<SaleItemDto> = emptyList(),
+    /** Mixed payment "METHOD:haléře,…" (cz.flos.core.PaymentPart); null = all by [payment]. */
+    val paymentParts: String? = null,
+    /** QR / transfer: WAITING, UNDERPAID or CONFIRMED by the bank. */
+    val bankStatus: String? = null,
 )
 @Serializable data class SalesUpload(val sales: List<SaleDto>)
 @Serializable data class UploadResult(val accepted: Int, val updated: Int, val serverTime: Long)
