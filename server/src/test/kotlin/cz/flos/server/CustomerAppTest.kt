@@ -41,7 +41,7 @@ class CustomerAppTest {
                 MenuItem("25. Tutta Fresca", 26000, id = 4, image = "javascript:alert(1)"),
             )),
             MenuCategory("Nápoje", listOf(MenuItem("Cola", 4500, id = 9))),
-        ), webOrdering = true)
+        ), webOrdering = true, deliveryFee = 50, minOrder = 300, deliveryArea = " Opava ")
         val slug = client.put("/api/v1/device/menu") { bearerAuth(dt); contentType(ContentType.Application.Json); setBody(menu) }
             .body<MenuPublished>().path.removePrefix("/menu/")
 
@@ -66,6 +66,7 @@ class CustomerAppTest {
         }
         val data = client.get("/app/$slug/data").body<AppData>()
         assertTrue(data.ordering)
+        assertEquals(50L, data.deliveryFee); assertEquals(300L, data.minOrder); assertEquals("Opava", data.deliveryArea)
         val pizzas = data.categories.first().items
         assertEquals(10, pizzas[0].number); assertEquals("Diavola", pizzas[0].name); assertEquals("10. Diavola", pizzas[0].menuName)
         assertTrue(pizzas[0].halfable)

@@ -31,7 +31,7 @@
       orderOff: "Objednávky online jsou teď vypnuté. Menu si ale můžete prohlédnout.", closed: "Zavřeno", open: "Objednávky přijímáme",
       preorder: "Teď nepřijímáme objednávky na dnešek, ale můžete si objednat na jiný den.", call: "Zavolat",
       install: "Nainstalovat aplikaci", installTxt: "Mějte menu a objednávky po ruce jako aplikaci.", installIos: "Na iPhonu: klepněte na Sdílet a pak „Přidat na plochu“.",
-      later: "Později", min: "Minimum", choose: "Vyberte", from: "od", deliveryNote: "Cena dopravy se může připočítat podle adresy.",
+      later: "Později", min: "Minimum", choose: "Vyberte", from: "od", deliveryNote: "Cena dopravy se může připočítat podle adresy.", fee: "Doprava", onlyArea: "Rozvážíme jen do: ", minOrder: "Nejmenší objednávka na rozvoz je ", needArea: "Rozvážíme jen do: %s. Napište prosím město do adresy.", subtotal: "Mezisoučet",
       newStatus: "Vaše objednávka: %s", resStatus: "Vaše rezervace: %s", remove: "Odebrat", close: "Zavřít", fixHalf: "Vyberte druhou polovinu pizzy.",
       fillName: "Vyplňte jméno a telefon.", fillStreet: "Vyplňte adresu.", agree: "Potvrďte prosím souhlas se zpracováním údajů.",
       soldOutNow: "Tohle je teď vyprodané: %s. Odeberte to prosím z košíku.", repeat: "Objednat znovu", hours: "Otevírací doba"
@@ -54,7 +54,7 @@
       orderOff: "Online orders are switched off right now. You can still browse the menu.", closed: "Closed", open: "Taking orders",
       preorder: "We are not taking orders for today right now, but you can order for another day.", call: "Call",
       install: "Install the app", installTxt: "Keep the menu and your orders at hand as an app.", installIos: "On iPhone: tap Share, then “Add to Home Screen”.",
-      later: "Later", min: "Minimum", choose: "Choose", from: "from", deliveryNote: "A delivery fee may be added depending on the address.",
+      later: "Later", min: "Minimum", choose: "Choose", from: "from", deliveryNote: "A delivery fee may be added depending on the address.", fee: "Delivery", onlyArea: "We deliver only to: ", minOrder: "The smallest delivery order is ", needArea: "We deliver only to: %s. Please write the town in the address.", subtotal: "Subtotal",
       newStatus: "Your order: %s", resStatus: "Your booking: %s", remove: "Remove", close: "Close", fixHalf: "Please choose the second half of the pizza.",
       fillName: "Please fill in your name and phone.", fillStreet: "Please fill in the address.", agree: "Please agree to the processing of your details.",
       soldOutNow: "This is sold out now: %s. Please remove it from the cart.", repeat: "Order again", hours: "Opening hours"
@@ -120,6 +120,18 @@
   }
   function cartCount() { return cart.reduce(function (n, l) { return n + l.qty; }, 0); }
   function cartTotal() { return cart.reduce(function (n, l) { return n + l.qty * unit(l); }, 0); }
+  // Delivery rules from the till (Kč): the fee is added to a delivery, smaller orders are not sent.
+  function isDelivery() { return form.type === "DELIVERY"; }
+  function feeH() { return isDelivery() && data && data.deliveryFee > 0 ? data.deliveryFee * 100 : 0; }
+  function minH() { return isDelivery() && data && data.minOrder > 0 ? data.minOrder * 100 : 0; }
+  function orderTotal() { return cartTotal() + feeH(); }
+  function plain(x) { return String(x || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, ""); }
+  /** The address mentions the delivery town ("Opava", "Opavě", "Opava-Kateřinky"…), or no town is set. */
+  function inArea(street) {
+    var a = plain(data && data.deliveryArea).trim(); if (!a) return true;
+    var stem = a.length > 4 ? a.slice(0, -1) : a;
+    return plain(street).indexOf(stem) >= 0;
+  }
   function saveCart() { save("cart", cart); }
 
   // ---- Rendering ----
@@ -383,7 +395,12 @@
       row.appendChild(q);
       c.appendChild(row);
     });
-    var tot = el("div", "total"); tot.appendChild(el("span", null, t("total"))); tot.appendChild(el("span", null, money(cartTotal()))); c.appendChild(tot);
+    if (feeH()) {
+      var sb = el("div", "subline"); sb.appendChild(el("span", null, t("subtotal"))); sb.appendChild(el("span", null, money(cartTotal()))); c.appendChild(sb);
+      var fe = el("div", "subline"); fe.appendChild(el("span", null, "🛵 " + t("fee"))); fe.appendChild(el("span", null, money(feeH()))); c.appendChild(fe);
+    }
+    var tot = el("div", "total"); tot.appendChild(el("span", null, t("total"))); tot.appendChild(el("span", null, money(orderTotal()))); c.appendChild(tot);
+    if (minH() && cartTotal() < minH()) c.appendChild(el("div", "notice", t("minOrder") + money(minH()) + "."));
     main.appendChild(c);
     if (!data || !data.ordering) { main.appendChild(el("div", "notice", t("orderOff"))); return; }
 
@@ -401,7 +418,11 @@
     }
     field(t("name"), "name");
     field(t("phone"), "phone", "tel", "+420 …");
-    if (form.type === "DELIVERY") { field(t("street"), "street"); field(t("bell"), "bell"); f.appendChild(el("div", "small", t("deliveryNote"))); }
+    if (form.type === "DELIVERY") {
+      if (data.deliveryArea) f.appendChild(el("div", "notice", t("onlyArea") + data.deliveryArea + (data.minOrder > 0 ? " · " + t("min") + " " + money(data.minOrder * 100) : "")));
+      field(t("street"), "street"); field(t("bell"), "bell");
+      if (!(data.deliveryFee > 0)) f.appendChild(el("div", "small", t("deliveryNote")));
+    }
 
     // When: today as soon as possible, or a time; another day while today is closed (pre-order).
     var closedToday = status && !status.web.open && status.web.reason === "hours";
@@ -443,7 +464,7 @@
     check(t("marketing"), "marketing", form);
     check(t("remember"), "remember", me);
     var err = el("div", "err"); f.appendChild(err);
-    var send = btn("btn", t("send") + " · " + money(cartTotal()), function () { sendOrder(send, err); });
+    var send = btn("btn", t("send") + " · " + money(orderTotal()), function () { sendOrder(send, err); });
     f.appendChild(send);
     main.appendChild(f);
   }
@@ -452,6 +473,8 @@
     err.textContent = "";
     if (!me.name.trim() || me.phone.replace(/\D/g, "").length < 9) { err.textContent = t("fillName"); return; }
     if (form.type === "DELIVERY" && me.street.trim().length < 4) { err.textContent = t("fillStreet"); return; }
+    if (form.type === "DELIVERY" && !inArea(me.street)) { err.textContent = t("needArea").replace("%s", data.deliveryArea); return; }
+    if (minH() && cartTotal() < minH()) { err.textContent = t("minOrder") + money(minH()) + "."; return; }
     if (!form.terms) { err.textContent = t("agree"); return; }
     var lines = cart.map(function (l) {
       return {
@@ -464,14 +487,14 @@
     var body = {
       type: form.type, lines: lines,
       customer: { name: me.name.trim(), phone: me.phone.trim(), street: form.type === "DELIVERY" ? me.street.trim() : "", bell: form.type === "DELIVERY" ? me.bell.trim() : "" },
-      time: form.time, date: form.date, payment: form.payment, note: form.note.trim(), lang: lang, deliveryFee: 0,
-      total: Math.round(cartTotal() / 100), agreedTerms: true, marketing: !!form.marketing
+      time: form.time, date: form.date, payment: form.payment, note: form.note.trim(), lang: lang, deliveryFee: Math.round(feeH() / 100),
+      total: Math.round(orderTotal() / 100), agreedTerms: true, marketing: !!form.marketing
     };
     if (!navigator.onLine) { err.textContent = t("offline"); return; }
     button.disabled = true; button.textContent = t("sending");
     postJSON(API + "/web-order", body).then(function (r) {
       save("me", me.remember ? me : { name: "", phone: "", street: "", bell: "", remember: false });
-      orders.unshift({ id: r.id, token: r.token, at: Date.now(), total: cartTotal(), type: form.type, status: "NEW", lines: cart.slice(), readyAt: null, message: null });
+      orders.unshift({ id: r.id, token: r.token, at: Date.now(), total: orderTotal(), type: form.type, status: "NEW", lines: cart.slice(), readyAt: null, message: null });
       orders = orders.slice(0, 20); save("orders", orders);
       cart = []; saveCart(); form.note = ""; form.terms = false;
       toast(t("sent")); go("mine"); poll();

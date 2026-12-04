@@ -554,6 +554,8 @@ const TILL_SETTINGS = [
     ['permissions', 'Co role nesmějí', 'a'], ['qrOrderApprove', 'Objednávky ze stolu musí potvrdit obsluha', 'b'],
     ['qrOrderPrint', 'Tisknout objednávky ze stolu do kuchyně', 'b'], ['tableMenuUrl', 'Web s menu pro QR kódy stolů', 't'],
     ['webOrderPrint', 'Objednávky z webu: vytisknout hned po přijetí', 'b'], ['webOrderQr', 'Objednávky z webu: QR platba na objednávce', 'b'],
+    ['webDeliveryArea', 'Objednávky z webu: rozvoz jen do (např. Opava)', 't'], ['webDeliveryFee', 'Objednávky z webu: cena dopravy (Kč)', 'i'],
+    ['webMinOrder', 'Objednávky z webu: nejmenší objednávka na rozvoz (Kč)', 'i'],
     ['webResMaxGuests', 'Rezervace z webu: nejvíc osob', 'i'], ['webResDaysAhead', 'Rezervace z webu: dní dopředu', 'i'],
     ['webResFrom', 'Rezervace z webu: od (HH:mm)', 't'], ['webResTo', 'Rezervace z webu: do (HH:mm)', 't'],
     ['webResNotice', 'Rezervace z webu: nejméně minut předem', 'i'], ['webResClosedDays', 'Rezervace z webu: zavřené dny (1 = po … 7 = ne, např. 1,7)', 't']]],

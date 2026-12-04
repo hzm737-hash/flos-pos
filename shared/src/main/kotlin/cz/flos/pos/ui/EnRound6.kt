@@ -214,5 +214,10 @@ internal object EnRound6 {
         "Zatím nikdo." to "Nobody yet.",
         "Zákazníci z webu" to "Website customers",
         "Zákazník zmizí ze seznamu pro nabídky (odvolaný souhlas nebo žádost o výmaz). Jeho účtenky zůstanou." to "The customer leaves the offers list (consent withdrawn or erasure requested). Their receipts stay.",
+        "Rozvoz v aplikaci pro zákazníky" to "Delivery in the customer app",
+        "Rozvážíme jen do (město)" to "We deliver only to (town)",
+        "Cena dopravy (Kč)" to "Delivery fee (CZK)",
+        "Nejmenší objednávka (Kč)" to "Minimum order (CZK)",
+        "Aplikace přičte dopravu k rozvozu, nepustí menší objednávku a adresa musí obsahovat město. 0 nebo prázdné = vypnuto. Po změně zveřejněte menu znovu." to "The app adds the fee to deliveries, does not let a smaller order through and the address must contain the town. 0 or empty = off. After a change, publish the menu again.",
     )
 }

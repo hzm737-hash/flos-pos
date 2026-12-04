@@ -32,6 +32,12 @@ import kotlinx.serialization.Serializable
     val reservations: ReservationRules? = null,
     /** Extras sold out now (e.g. "Burrata"), offered greyed out (see [Availability]). */
     val soldOutExtras: List<String> = emptyList(),
+    /** Delivery fee in Kč the customer app adds to delivery orders (0 = none). */
+    val deliveryFee: Long = 0,
+    /** Smallest delivery order in Kč, items only (0 = no minimum). */
+    val minOrder: Long = 0,
+    /** Where the restaurant delivers, e.g. "Opava" (empty = not said). */
+    val deliveryArea: String = "",
 )
 
 /** The digital menu as one mobile-friendly HTML page (no scripts), for the QR code on the tables. */

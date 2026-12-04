@@ -214,6 +214,12 @@ data class AppSettings(
     val orderAlarmVolume: Int = 100,
     /** Android: keep checking for orders and ring also with the screen off (a notification stays shown). */
     val orderBackground: Boolean = false,
+    /** Where the restaurant delivers, e.g. "Opava"; shown in the customer app, the address must mention it. */
+    val webDeliveryArea: String = "",
+    /** Smallest delivery order in Kč (items, without the fee) in the customer app; 0 = no minimum. */
+    val webMinOrder: Int = 0,
+    /** Delivery fee in Kč the customer app adds to delivery orders (0 = none). */
+    val webDeliveryFee: Int = 0,
     /** Newest "Smazat testovací data" time the back office announced (epoch ms as text). */
     val boTestResetSeen: String = "",
     /** Time of the back office "Smazat testovací data" this till has already done (epoch ms as text). */
@@ -446,6 +452,9 @@ class SettingsStore(private val prefs: KeyValueStore) {
             orderAlarmSound = str("orderAlarmSound", d.orderAlarmSound),
             orderAlarmVolume = int("orderAlarmVolume", d.orderAlarmVolume).coerceIn(10, 100),
             orderBackground = bool("orderBackground", d.orderBackground),
+            webDeliveryArea = str("webDeliveryArea", d.webDeliveryArea),
+            webMinOrder = int("webMinOrder", d.webMinOrder),
+            webDeliveryFee = int("webDeliveryFee", d.webDeliveryFee),
             boTestResetSeen = str("boTestResetSeen", d.boTestResetSeen),
             boTestResetDone = str("boTestResetDone", d.boTestResetDone),
             printerProfilesJson = str("printerProfilesJson", d.printerProfilesJson),
@@ -653,6 +662,9 @@ class SettingsStore(private val prefs: KeyValueStore) {
                 "orderAlarmSound" to s.orderAlarmSound,
                 "orderAlarmVolume" to s.orderAlarmVolume.toString(),
                 "orderBackground" to s.orderBackground.toString(),
+                "webDeliveryArea" to s.webDeliveryArea,
+                "webMinOrder" to s.webMinOrder.toString(),
+                "webDeliveryFee" to s.webDeliveryFee.toString(),
                 "boTestResetSeen" to s.boTestResetSeen,
                 "boTestResetDone" to s.boTestResetDone,
                 "printerProfilesJson" to s.printerProfilesJson,

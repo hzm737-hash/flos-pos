@@ -246,6 +246,17 @@ fun WebOrderingSettings(vm: PosViewModel, s: AppSettings) {
         SwitchRow(tr("QR platba na objednávce"), tr("Na lístku rozvozu a osobního odběru se vytiskne QR kód s částkou (VS = číslo WEB). Potřebuje číslo účtu v nastavení."), s.webOrderQr) { v ->
             vm.updateSettings { it.copy(webOrderQr = v) }
         }
+        Text(tr("Rozvoz v aplikaci pro zákazníky"), style = MaterialTheme.typography.labelLarge)
+        var area by remember(s.webDeliveryArea) { mutableStateOf(s.webDeliveryArea) }
+        OutlinedTextField(area, { area = it.take(60) }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+            placeholder = { Text("Opava") }, label = { Text(tr("Rozvážíme jen do (město)")) })
+        if (area.trim() != s.webDeliveryArea) TextButton(onClick = { vm.updateSettings { it.copy(webDeliveryArea = area.trim()) } }) { Text(tr("Uložit")) }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            NumberField(tr("Cena dopravy (Kč)"), s.webDeliveryFee, 0..1000, Modifier.weight(1f)) { v -> vm.updateSettings { it.copy(webDeliveryFee = v) } }
+            NumberField(tr("Nejmenší objednávka (Kč)"), s.webMinOrder, 0..100_000, Modifier.weight(1f)) { v -> vm.updateSettings { it.copy(webMinOrder = v) } }
+        }
+        Text(tr("Aplikace přičte dopravu k rozvozu, nepustí menší objednávku a adresa musí obsahovat město. 0 nebo prázdné = vypnuto. Po změně zveřejněte menu znovu."),
+            style = MaterialTheme.typography.bodySmall)
         OrderHoursEditor(vm, s, qr = false)
         OrderAlarmSettings(vm, s)
     }

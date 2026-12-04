@@ -65,6 +65,7 @@ nav.tabs .badge { position: absolute; top: 2px; right: 18%; min-width: 18px; pad
 .line { display: flex; gap: 10px; align-items: flex-start; padding: 10px 0; border-bottom: 1px solid var(--line); }
 .line:last-child { border-bottom: 0; }
 .line .t { flex: 1; } .line .t small { display: block; color: var(--muted); white-space: pre-line; }
+.subline { display: flex; justify-content: space-between; color: var(--muted); padding: 8px 0 0; }
 .qty { display: flex; align-items: center; gap: 8px; }
 .qty button { width: 32px; height: 32px; border-radius: 50%; border: 1px solid var(--line); background: #fff; font-size: 18px; line-height: 1; }
 .total { display: flex; justify-content: space-between; font-size: 18px; font-weight: 700; padding-top: 10px; }

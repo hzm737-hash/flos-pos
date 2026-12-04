@@ -37,6 +37,12 @@ import kotlinx.serialization.Serializable
     val ordering: Boolean = false,
     /** Table reservations are switched on (Rezervace z webu). */
     val reservations: Boolean = false,
+    /** Delivery fee in Kč added to a delivery order. */
+    val deliveryFee: Long = 0,
+    /** Smallest delivery order in Kč (items only); 0 = none. */
+    val minOrder: Long = 0,
+    /** The town the restaurant delivers to; the address must mention it. */
+    val deliveryArea: String = "",
     val categories: List<AppCategory> = emptyList(),
 )
 
@@ -54,6 +60,7 @@ object CustomerApp {
         return AppData(
             slug = slug, name = menu.name, address = menu.address, contacts = menu.contacts, hours = menu.hours, note = menu.note,
             ordering = menu.webOrdering, reservations = menu.reservations != null,
+            deliveryFee = menu.deliveryFee.coerceIn(0, 1000), minOrder = menu.minOrder.coerceIn(0, 100_000), deliveryArea = menu.deliveryArea.trim().take(60),
             categories = menu.categories.filter { it.items.isNotEmpty() }.map { c ->
                 val pizza = pizzaCategory(c.name)
                 AppCategory(c.name, c.items.map { i ->

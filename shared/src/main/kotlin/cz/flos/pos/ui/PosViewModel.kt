@@ -2659,7 +2659,9 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
         return cz.flos.core.MenuData(s.businessName, listOf(s.address1, s.address2).filter { it.isNotBlank() }.joinToString(", "),
             s.business.contacts, s.openingHours, cats, s.menuNote, ordering = s.on(cz.flos.pos.data.AdvFeature.QR_ORDERING),
             webOrdering = s.on(cz.flos.pos.data.AdvFeature.WEB_ORDERING),
-            reservations = if (s.on(cz.flos.pos.data.AdvFeature.WEB_RESERVATIONS)) reservationRules(s) else null)
+            reservations = if (s.on(cz.flos.pos.data.AdvFeature.WEB_RESERVATIONS)) reservationRules(s) else null,
+            deliveryFee = s.webDeliveryFee.coerceIn(0, 1000).toLong(), minOrder = s.webMinOrder.coerceIn(0, 100_000).toLong(),
+            deliveryArea = s.webDeliveryArea.trim())
     }
 
     private fun ProductEntity.menuItem(): cz.flos.core.MenuItem {
