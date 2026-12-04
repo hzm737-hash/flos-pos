@@ -14,6 +14,8 @@ data class ExpectedPayment(
     val currency: String = "CZK",
     /** CZK per 1 EUR used on the receipt; needed to compare euro and crown amounts. */
     val czkPerEur: Double? = null,
+    /** When the receipt was made (epoch ms); 0 = unknown. Decides between receipts with the same total. */
+    val createdAt: Long = 0,
 )
 
 sealed interface MatchResult {
@@ -34,8 +36,9 @@ sealed interface MatchResult {
  *
  * 1. The variable symbol decides. It is taken from the payment's VS field or, for payments from
  *    abroad where there is no such field, from the message ("/VS/2026000012" or "VS 2026000012").
- * 2. Without a usable symbol, a payment of exactly the receipt total is accepted when only one
- *    waiting receipt has that total, so a mistyped symbol does not block a clear case.
+ * 2. Without a usable symbol, a payment of exactly the receipt total is accepted. When several
+ *    waiting receipts have that total, the oldest one made before the payment gets it (the next
+ *    payment of the same amount then goes to the next one), so nobody has to pair it by hand.
  * Payments from abroad are compared in euro. Because the bank converts at its own rate and
  * foreign banks may deduct a fee, up to [FOREIGN_TOLERANCE_PERCENT] % less still counts as paid.
  */
@@ -51,10 +54,17 @@ object PaymentMatcher {
         if (payment.amount <= 0) return MatchResult.NoMatch
         val vs = variableSymbolOf(payment)
         val byVs = vs?.let { v -> waiting.firstOrNull { normalizeVs(it.variableSymbol) == v } }
-        val target = byVs ?: waiting.filter { it.alreadyPaid == 0L && valueIn(payment, it) == it.total }.singleOrNull()
-            ?: return MatchResult.NoMatch
+        val target = byVs ?: byAmount(payment, waiting) ?: return MatchResult.NoMatch
         val value = valueIn(payment, target) ?: return MatchResult.NoMatch
         return settle(target, value)
+    }
+
+    private fun byAmount(payment: IncomingPayment, waiting: List<ExpectedPayment>): ExpectedPayment? {
+        val same = waiting.filter { it.alreadyPaid == 0L && valueIn(payment, it) == it.total }
+        if (same.size <= 1) return same.singleOrNull()
+        // A receipt made after the money arrived cannot be what it paid for (a little slack for clocks).
+        val before = payment.at?.let { at -> same.filter { it.createdAt == 0L || it.createdAt <= at + 10 * 60_000L } } ?: same
+        return before.minWithOrNull(compareBy<ExpectedPayment> { it.createdAt }.thenBy { it.saleId })
     }
 
     /** The payment expressed in the receipt's currency, or null when it cannot be converted. */

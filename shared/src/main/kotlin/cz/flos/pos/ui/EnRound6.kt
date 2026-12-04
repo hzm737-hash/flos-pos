@@ -219,5 +219,7 @@ internal object EnRound6 {
         "Cena dopravy (Kč)" to "Delivery fee (CZK)",
         "Nejmenší objednávka (Kč)" to "Minimum order (CZK)",
         "Aplikace přičte dopravu k rozvozu, nepustí menší objednávku a adresa musí obsahovat město. 0 nebo prázdné = vypnuto. Po změně zveřejněte menu znovu." to "The app adds the fee to deliveries, does not let a smaller order through and the address must contain the town. 0 or empty = off. After a change, publish the menu again.",
+        "Banka" to "Bank",
+        "Čeká na banku" to "Waiting for bank",
     )
 }

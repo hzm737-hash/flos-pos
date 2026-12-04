@@ -468,7 +468,6 @@ private fun SaleRow(sw: SaleWithItems, fmt: SimpleDateFormat, eet: List<EetRecor
                         if (s.isRefund) tr("Vratka") else null,
                         s.tableName?.let { tr("Stůl %s", it) },
                         s.paymentMethod?.let { tr(it.label) },
-                        s.transferStatus?.let { t -> if (t == TransferStatus.UNDERPAID) tr("chybí %s", Money.format(s.transferMissing)) else tr(t.label) },
                         if (s.tip > 0) tr("spropitné %s", Money.format(s.tip)) else null,
                     ).joinToString(" · ")
                 }
@@ -479,8 +478,30 @@ private fun SaleRow(sw: SaleWithItems, fmt: SimpleDateFormat, eet: List<EetRecor
                     maxLines = 2,
                 )
             }
-            Text(Money.format(if (s.isPaid) s.received else s.total), fontWeight = FontWeight.Bold)
+            Column(horizontalAlignment = Alignment.End) {
+                Text(Money.format(if (s.isPaid) s.received else s.total), fontWeight = FontWeight.Bold)
+                if (!muted) PaidBadge(s)
+            }
         }
+    }
+}
+
+/**
+ * Green "✓ Zaplaceno" on a paid receipt; for a QR / bank transfer only once the bank confirmed the money
+ * ("✓ Banka"), orange while it is still waiting or short.
+ */
+@Composable
+private fun PaidBadge(s: cz.flos.pos.data.SaleEntity) {
+    if (!s.isPaid || s.cancelled) return
+    val (text, color) = when (s.transferStatus) {
+        TransferStatus.WAITING -> tr("Čeká na banku") to FlosColors.GoldDeep
+        TransferStatus.UNDERPAID -> tr("chybí %s", Money.format(s.transferMissing)) to FlosColors.Tomato
+        TransferStatus.CONFIRMED -> "✓ " + tr("Banka") to FlosColors.Success
+        null -> "✓ " + tr("Zaplaceno") to FlosColors.Success
+    }
+    Surface(shape = RoundedCornerShape(50), color = color.copy(alpha = 0.15f), modifier = Modifier.padding(top = 2.dp)) {
+        Text(text, color = color, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp), maxLines = 1)
     }
 }
 
