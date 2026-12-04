@@ -159,8 +159,11 @@ internal fun Route.webOrderDeviceRoutes(db: Db) {
         // The staff's message for the customer (reason of a refusal, or a note with the accepted order).
         val reply = WebOrders.cleanReply(ack.message).ifEmpty { null }
         val changed = db.tx {
-            update("UPDATE web_orders SET status = ?, ready_at = ?, reply = ? WHERE id = ? AND org_id = ? AND status IN ('NEW','FETCHED')",
+            val n = update("UPDATE web_orders SET status = ?, ready_at = ?, reply = ? WHERE id = ? AND org_id = ? AND status IN ('NEW','FETCHED')",
                 if (ack.accepted) "ACCEPTED" else "REJECTED", readyAt, reply, id, d.orgId)
+            // A customer who agreed to be remembered: their order counts in "Zákazníci z webu".
+            if (n > 0 && ack.accepted) rememberWebCustomer(d.orgId, id, nowMs)
+            n
         }
         call.respond(Ok(changed > 0))
     }

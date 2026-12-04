@@ -92,6 +92,9 @@ fun Application.flosModule(db: Db, openSignup: Boolean = false, webOrigins: List
             tillLiveRoutes(db)
             appReleaseRoutes(db)
             testDataResetRoutes(db)
+            testDataAdminRoutes(db)
+            webCustomerAdminRoutes(db)
+            webCustomerDeviceRoutes(db)
         }
     }
 }
@@ -694,5 +697,9 @@ private fun Connection.deviceConfig(deviceId: Long): DeviceConfig {
     val staff = query("SELECT id, name, role, pin_hash FROM users WHERE org_id = ? AND active ORDER BY name", d.first) {
         StaffDto(it.getLong(1), it.getString(2), it.getString(3), it.getString(4))
     }
-    return DeviceConfig(deviceId, d.third.first, d.third.second, org(d.first), branch, staff)
+    // "Smazat testovací data" in the back office: the till clears itself once when it sees a newer time.
+    val reset = queryOne("SELECT test_reset_at, test_reset_before FROM orgs WHERE id = ?", d.first) {
+        (it.getLong(1).takeUnless { _ -> it.wasNull() }) to it.getObject(2)?.let { v -> (v as Number).toLong() }
+    }
+    return DeviceConfig(deviceId, d.third.first, d.third.second, org(d.first), branch, staff, reset?.first, reset?.second)
 }

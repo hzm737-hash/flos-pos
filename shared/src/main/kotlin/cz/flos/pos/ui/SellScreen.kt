@@ -361,12 +361,12 @@ private fun ProductGrid(vm: PosViewModel, modifier: Modifier = Modifier) {
                     color = category?.let { Color(it.color) } ?: MaterialTheme.colorScheme.primary,
                     icon = ProductIcons.of(p.icon ?: category?.icon),
                     photo = productPhoto(vm, p.image),
-                    soldOut = soldOut.productOff(p.id),
+                    soldOut = soldOut.productOff(p.id, name = p.name),
                     onSoldOut = { off, today -> vm.setSoldOut(p, off, today) },
                     onClick = {
                         val groups = vm.optionGroupsFor(p)
                         when {
-                            soldOut.productOff(p.id) -> vm.addToCart(p) // says it is sold out
+                            soldOut.productOff(p.id, name = p.name) -> vm.addToCart(p) // says it is sold out
                             p.byWeight -> weighing = p
                             groups.isEmpty() && !p.openPrice -> vm.addToCart(p)
                             else -> choosing = p to groups

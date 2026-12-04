@@ -24,6 +24,8 @@ import javax.crypto.spec.PBEKeySpec
 @Serializable data class BoConfig(
     val deviceId: Long, val deviceName: String = "", val eetIdPokl: String = "", val org: BoOrg = BoOrg(), val branch: BoBranch = BoBranch(),
     val staff: List<BoStaff> = emptyList(),
+    /** "Smazat testovací data" in the back office; the till clears its own test data once for each new time. */
+    val testResetAt: Long? = null, val testResetBefore: Long? = null,
 )
 @Serializable data class BoCategory(val id: Long, val name: String, val color: Long = 0xFF2E7D6B, val sortOrder: Int = 0, val deleted: Boolean = false,
     val icon: String = "", val updatedAt: Long = 0)

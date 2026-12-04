@@ -33,8 +33,14 @@ import java.time.ZoneId
         extras = extras.filter { it.until == null || it.until > now },
     )
 
-    fun productOff(id: Long, now: Long = System.currentTimeMillis()): Boolean =
-        id != 0L && items.any { it.id == id && (it.until == null || it.until > now) }
+    /**
+     * By the till's product id, or by the name (without the menu number): each till has its own ids, and
+     * the back office switches dishes off by name.
+     */
+    fun productOff(id: Long, now: Long = System.currentTimeMillis(), name: String? = null): Boolean {
+        val k = name?.let { Availability.key(it) }.orEmpty()
+        return items.any { (it.until == null || it.until > now) && ((id != 0L && it.id == id) || (k.isNotEmpty() && Availability.key(it.name) == k)) }
+    }
 
     fun extraOff(name: String, now: Long = System.currentTimeMillis()): Boolean {
         val k = Availability.key(name)
@@ -76,7 +82,8 @@ object Availability {
 
     /** [s] with the product switched off (for today when [today], otherwise until switched back) or on again. */
     fun setProduct(s: SoldOut, id: Long, name: String, off: Boolean, today: Boolean, now: Long = System.currentTimeMillis()): SoldOut {
-        val rest = s.items.filterNot { it.id == id }
+        val k = key(name)
+        val rest = s.items.filterNot { (id != 0L && it.id == id) || (k.isNotEmpty() && key(it.name) == k) }
         val items = if (off) rest + SoldOutItem(id, number(name), name.trim(), if (today) endOfToday(now) else null) else rest
         return s.copy(items = items, updatedAt = now).active(now)
     }
@@ -107,7 +114,7 @@ object Availability {
         val out = mutableListOf<String>()
         for (l in order.lines) {
             val item = items[l.id]
-            if (a.productOff(l.id, now)) out += withoutNumber(item?.name ?: "#${l.id}")
+            if (a.productOff(l.id, now, item?.name)) out += withoutNumber(item?.name ?: "#${l.id}")
             // The chosen extras, by the indexes into the product's option groups.
             val groups = ProductOptions.parse(item?.options)
             l.choices.forEachIndexed { gi, picks ->
@@ -127,7 +134,7 @@ object Availability {
         val a = s.active(now)
         return menu.copy(
             categories = menu.categories.map { c -> c.copy(items = c.items.map { i ->
-                i.copy(soldOut = a.productOff(i.id, now) || a.webDishOff(number(i.name) ?: 0, i.name, now))
+                i.copy(soldOut = a.productOff(i.id, now, i.name) || a.webDishOff(number(i.name) ?: 0, i.name, now))
             }) },
             soldOutExtras = a.extras.map { it.name },
         )

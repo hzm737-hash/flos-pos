@@ -576,6 +576,25 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
         null
     }
 
+    /**
+     * "Smazat testovací data" pressed in the back office: the server is already clear, so this till clears
+     * its own receipts, orders and shifts once (not again for the same time). Never with real EET receipts,
+     * and never for an announcement older than a week (a till paired later keeps its data).
+     */
+    private suspend fun remoteTestReset() = withContext(Dispatchers.IO) {
+        val s = settings.value
+        val stamp = s.boTestResetSeen.toLongOrNull() ?: return@withContext
+        if (stamp <= (s.boTestResetDone.toLongOrNull() ?: 0L)) return@withContext
+        updateSettings { it.copy(boTestResetDone = stamp.toString()) }
+        if (System.currentTimeMillis() - stamp > 7 * 86_400_000L) return@withContext
+        val dao = flos.database.testReset()
+        if (dao.realEetCount() > 0) { _messages.tryEmit(tr("Testovací data na pokladně nesmazána: jsou tu účtenky skutečně evidované v EET.")); return@withContext }
+        dao.clear(true, true, false)
+        flos.settings.restartNumbering()
+        withContext(Dispatchers.Main) { clearCart() }
+        _messages.tryEmit(tr("Back office smazal testovací data; na této pokladně jsou smazána také."))
+    }
+
     /** Checks a backup and leaves it to be restored at the next start; returns why not, or null when ready. */
     suspend fun stageRestore(bytes: ByteArray, password: String?): String? = withContext(Dispatchers.IO) {
         if (!can(cz.flos.core.Permission.SETTINGS)) return@withContext tr("Nemáte oprávnění: %s.", tr(cz.flos.core.Permission.SETTINGS.label))
@@ -631,7 +650,7 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
 
     private fun parseSoldOut(json: String): cz.flos.core.SoldOut = cz.flos.core.Availability.parse(json)
 
-    fun isSoldOut(p: ProductEntity): Boolean = soldOut.value.productOff(p.id)
+    fun isSoldOut(p: ProductEntity): Boolean = soldOut.value.productOff(p.id, name = p.name)
     fun isExtraSoldOut(name: String): Boolean = soldOut.value.extraOff(name)
 
     /** Not sent to the back office yet (no connection at the moment of the tap); tried again every 10 seconds. */
@@ -843,6 +862,7 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
             flos.backOffice.sync().also { if (settings.value.on(cz.flos.pos.data.AdvFeature.BO_SETTINGS)) flos.backOffice.syncSettings() }
         }
             .onSuccess { r ->
+                remoteTestReset()
                 _syncState.value = tr("Synchronizováno %s: %d změn katalogu, odesláno %d účtenek", time.toString(), r.productsChanged, r.salesSent)
                 if (!silent) _messages.tryEmit(_syncState.value!!)
             }

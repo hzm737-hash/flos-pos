@@ -240,10 +240,10 @@ fun SoldOutDialog(vm: PosViewModel, onDismiss: () -> Unit) {
                 OutlinedTextField(query, { query = it }, singleLine = true, placeholder = { Text(tr("Hledat")) }, modifier = Modifier.fillMaxWidth())
                 LazyColumn(Modifier.heightIn(max = 420.dp)) {
                     val shownProducts = products.filter { q.isEmpty() || Availability.key(it.name).contains(q) }
-                        .sortedWith(compareByDescending<ProductEntity> { soldOut.productOff(it.id, now) }.thenBy { Availability.number(it.name) ?: Int.MAX_VALUE })
+                        .sortedWith(compareByDescending<ProductEntity> { soldOut.productOff(it.id, now, it.name) }.thenBy { Availability.number(it.name) ?: Int.MAX_VALUE })
                     item { Text(tr("Jídla a nápoje"), style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 6.dp)) }
                     items(shownProducts, key = { "p" + it.id }) { p ->
-                        val off = soldOut.productOff(p.id, now)
+                        val off = soldOut.productOff(p.id, now, p.name)
                         SoldOutRow(p.name, off, soldOut.items.firstOrNull { it.id == p.id }?.until) { vm.setSoldOut(p, it, today) }
                     }
                     val shownExtras = extras.filter { q.isEmpty() || Availability.key(it).contains(q) }

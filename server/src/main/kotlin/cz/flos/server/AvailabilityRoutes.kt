@@ -77,6 +77,17 @@ internal fun Route.availabilityAdminRoutes(db: Db) {
         val c = call.reader(db)
         call.respond(db.tx { soldOut(c.orgId) })
     }
+    /** Changed in the back office: the tills take it within a minute (it is newer than theirs). */
+    put("/availability") {
+        val c = call.writer(db)
+        val now = System.currentTimeMillis()
+        val data = FlosJson.encodeToString(SoldOut.serializer(), cleaned(call.receive<SoldOut>()).copy(updatedAt = now))
+        db.tx {
+            val n = update("UPDATE availability SET data = ?, updated_at = ? WHERE org_id = ?", data, now, c.orgId)
+            if (n == 0) update("INSERT INTO availability (org_id, data, updated_at) VALUES (?,?,?)", c.orgId, data, now)
+        }
+        call.respond(Ok(true))
+    }
 }
 
 /** Turns away an order with sold-out dishes or extras (409 with their names, in the customer's language). */

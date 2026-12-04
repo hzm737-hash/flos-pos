@@ -44,8 +44,8 @@ import java.time.temporal.TemporalAdjusters
     fun markShared(monday: LocalDate, now: Long): StaffSchedule =
         copy(shared = (shared + (monday.toString() to week(monday))).filterKeys { it >= monday.minusWeeks(8).toString() }, updatedAt = now)
 
-    /** Old weeks are dropped after half a year, so the settings stay small. */
-    fun pruned(today: LocalDate): StaffSchedule = copy(shifts = shifts.filter { it.date >= today.minusMonths(6).toString() })
+    /** Weeks older than ten weeks are dropped, so the setting stays small enough to sync. */
+    fun pruned(today: LocalDate): StaffSchedule = copy(shifts = shifts.filter { it.date >= today.minusWeeks(10).toString() })
 
     companion object {
         private val json = Json { ignoreUnknownKeys = true; encodeDefaults = false }

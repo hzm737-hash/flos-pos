@@ -214,6 +214,10 @@ data class AppSettings(
     val orderAlarmVolume: Int = 100,
     /** Android: keep checking for orders and ring also with the screen off (a notification stays shown). */
     val orderBackground: Boolean = false,
+    /** Newest "Smazat testovací data" time the back office announced (epoch ms as text). */
+    val boTestResetSeen: String = "",
+    /** Time of the back office "Smazat testovací data" this till has already done (epoch ms as text). */
+    val boTestResetDone: String = "",
     /** More printers (kitchen, bar, second receipt printer) as JSON, see cz.flos.core.PrinterProfile. */
     val printerProfilesJson: String = "",
     /** The till opens on the home screen with big tiles (otherwise straight on Prodej). */
@@ -442,6 +446,8 @@ class SettingsStore(private val prefs: KeyValueStore) {
             orderAlarmSound = str("orderAlarmSound", d.orderAlarmSound),
             orderAlarmVolume = int("orderAlarmVolume", d.orderAlarmVolume).coerceIn(10, 100),
             orderBackground = bool("orderBackground", d.orderBackground),
+            boTestResetSeen = str("boTestResetSeen", d.boTestResetSeen),
+            boTestResetDone = str("boTestResetDone", d.boTestResetDone),
             printerProfilesJson = str("printerProfilesJson", d.printerProfilesJson),
             startOnHome = bool("startOnHome", d.startOnHome),
             staffScheduleJson = str("staffScheduleJson", d.staffScheduleJson),
@@ -647,6 +653,8 @@ class SettingsStore(private val prefs: KeyValueStore) {
                 "orderAlarmSound" to s.orderAlarmSound,
                 "orderAlarmVolume" to s.orderAlarmVolume.toString(),
                 "orderBackground" to s.orderBackground.toString(),
+                "boTestResetSeen" to s.boTestResetSeen,
+                "boTestResetDone" to s.boTestResetDone,
                 "printerProfilesJson" to s.printerProfilesJson,
                 "startOnHome" to s.startOnHome.toString(),
                 "staffScheduleJson" to s.staffScheduleJson,
