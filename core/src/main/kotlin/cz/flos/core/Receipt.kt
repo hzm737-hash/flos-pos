@@ -200,7 +200,8 @@ class ReceiptLayout(private val width: Int) {
             val half = PrintNames.halfHalf(name)
             if (half != null) {
                 // One pizza = one block: the header with the price, each half and its extras indented.
-                if (i > 0) add(ReceiptBlock.Feed(1))
+                // A gap before it, unless the line before was a half & half pizza too (it already left one).
+                if (i > 0 && PrintNames.halfHalf(r.cart.items[i - 1].name) == null) add(ReceiptBlock.Feed(1))
                 add(ReceiptBlock.Line(twoCol("PIZZA PŮL NA PŮL", if (item.quantity == 1.0) Money.format(item.gross, "") else ""), bold = true, tall = modern))
                 halfLines(half).forEach { add(ReceiptBlock.Line(it, tall = modern)) }
             } else wrap(name, width).forEach { add(ReceiptBlock.Line(it, bold = modern, tall = modern)) }

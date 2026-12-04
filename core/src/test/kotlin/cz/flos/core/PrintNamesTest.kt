@@ -43,6 +43,16 @@ class PrintNamesTest {
         assertFalse("PIZZA PŮL NA PŮL\n" in ReceiptLayout.toPlainText(ReceiptLayout(32).layout(BusinessInfo("P"), r.copy(cart = Cart().add(1, "Cola", 100, VatRate.STANDARD))), 32))
     }
 
+    @Test fun twoHalfPizzasHaveOneGapBetween() {
+        val a = WebOrders.lineName(WebOrderLine(3, "Diavola", half = 1, halfName = "Margherita", qty = 1), "Diavola", "Margherita")
+        val b = WebOrders.lineName(WebOrderLine(4, "Funghi", half = 1, halfName = "Tonno", qty = 1), "Funghi", "Tonno")
+        val r = Receipt("2026-000124", LocalDateTime.of(2026, 12, 4, 13, 45), "", Cart().add(1, a, 18000, VatRate.REDUCED).add(2, b, 19000, VatRate.REDUCED),
+            PaymentMethod.CASH)
+        val text = ReceiptLayout.toPlainText(ReceiptLayout(32).layout(BusinessInfo("P", style = ReceiptStyle(modern = true)), r), 32)
+        assertEquals(text, 2, Regex("PIZZA PŮL NA PŮL").findAll(text).count())
+        assertFalse(text, Regex("""½ Margherita\s*\n\s*\n\s*\n""").containsMatchIn(text))
+    }
+
     @Test fun kitchenLines() {
         val k = PrintNames.kitchenLines("½ 3. Diavola + ½ 1. Margherita", 32)
         assertEquals(listOf("PŮL NA PŮL", "  ½ Diavola", "  ½ Margherita"), k)
