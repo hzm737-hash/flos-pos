@@ -50,6 +50,14 @@ import java.time.ZoneId
 }
 
 object Availability {
+    private val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true; encodeDefaults = true }
+
+    /** The till keeps the list in its settings as JSON. */
+    fun parse(text: String?): SoldOut =
+        text?.takeIf { it.isNotBlank() }?.let { runCatching { json.decodeFromString(SoldOut.serializer(), it) }.getOrNull() } ?: SoldOut()
+
+    fun encode(s: SoldOut): String = json.encodeToString(SoldOut.serializer(), s)
+
     private val NUMBER = Regex("""^\s*(\d{1,4})\s*[.)]\s*""")
 
     /** The menu number at the start of a product name: "25. Tutta Fresca" → 25. */

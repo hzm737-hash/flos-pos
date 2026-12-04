@@ -1,5 +1,6 @@
 package cz.flos.pos.ui
 
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -318,7 +319,7 @@ internal fun SilenceButton(vm: PosViewModel) {
         colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.secondary),
         shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp),
     ) {
-        androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Rounded.VolumeOff, null)
+        androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.AutoMirrored.Rounded.VolumeOff, null)
         Text("  " + tr("Ztlumit"), style = MaterialTheme.typography.titleMedium)
     }
 }

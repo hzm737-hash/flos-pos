@@ -614,14 +614,11 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
     }
 
     // ---- Sold out ("Vyprodáno"): one tap on the till, at once on the website and the QR menu ----
-    private val soldOutJson = kotlinx.serialization.json.Json { ignoreUnknownKeys = true; encodeDefaults = true }
-
     /** What is sold out now (dishes and extras); expired "today only" entries are left out. */
     val soldOut: StateFlow<cz.flos.core.SoldOut> = settings.map { parseSoldOut(it.soldOutJson) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, parseSoldOut(settings.value.soldOutJson))
 
-    private fun parseSoldOut(json: String): cz.flos.core.SoldOut =
-        if (json.isBlank()) cz.flos.core.SoldOut() else runCatching { soldOutJson.decodeFromString(cz.flos.core.SoldOut.serializer(), json) }.getOrDefault(cz.flos.core.SoldOut())
+    private fun parseSoldOut(json: String): cz.flos.core.SoldOut = cz.flos.core.Availability.parse(json)
 
     fun isSoldOut(p: ProductEntity): Boolean = soldOut.value.productOff(p.id)
     fun isExtraSoldOut(name: String): Boolean = soldOut.value.extraOff(name)
@@ -645,7 +642,7 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
     fun clearSoldOut() = saveSoldOut(cz.flos.core.SoldOut(updatedAt = System.currentTimeMillis()))
 
     private fun saveSoldOut(next: cz.flos.core.SoldOut) {
-        updateSettings { it.copy(soldOutJson = soldOutJson.encodeToString(cz.flos.core.SoldOut.serializer(), next)) }
+        updateSettings { it.copy(soldOutJson = cz.flos.core.Availability.encode(next)) }
         soldOutDirty = true
         viewModelScope.launch { pushSoldOut() }
     }
@@ -661,7 +658,7 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
         } else if (pull) {
             val remote = runCatching { withContext(Dispatchers.IO) { boClient(s).availability() } }.getOrNull() ?: return
             if (!soldOutDirty && remote.updatedAt > soldOut.value.updatedAt)
-                updateSettings { it.copy(soldOutJson = soldOutJson.encodeToString(cz.flos.core.SoldOut.serializer(), remote)) }
+                updateSettings { it.copy(soldOutJson = cz.flos.core.Availability.encode(remote)) }
         }
     }
 
