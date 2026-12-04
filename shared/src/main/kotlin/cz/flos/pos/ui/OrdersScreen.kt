@@ -60,6 +60,8 @@ fun OrdersScreen(vm: PosViewModel, onEdit: () -> Unit) {
     var paying by remember { mutableStateOf<SaleWithItems?>(null) }
     var cancelling by remember { mutableStateOf<SaleWithItems?>(null) }
     var handing by remember { mutableStateOf<SaleWithItems?>(null) }
+    var moving by remember { mutableStateOf<SaleWithItems?>(null) }
+    moving?.let { sw -> MoveToTableDialog(vm, exclude = sw.sale.tableName, onDismiss = { moving = null }) { t -> vm.moveOrderToTable(sw, t); moving = null } }
     val fmt = remember { SimpleDateFormat("d.M. HH:mm", Locale.forLanguageTag("cs-CZ")) }
 
     if (orders.isEmpty()) {
@@ -76,7 +78,11 @@ fun OrdersScreen(vm: PosViewModel, onEdit: () -> Unit) {
     } else {
         Column(Modifier.fillMaxSize()) {
             Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(tr("Nezaplacené objednávky"), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                Column(Modifier.weight(1f)) {
+                    Text(tr("Rozvoz a objednávky – čeká na platbu"), style = MaterialTheme.typography.titleLarge)
+                    Text(tr("Bez účtenky a bez EET, dokud se nezaplatí. QR platba z lístku se zavře sama, jakmile ji potvrdí banka."),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 Text(Money.format(orders.sumOf { it.sale.total }), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             }
             LazyVerticalGrid(
@@ -100,15 +106,24 @@ fun OrdersScreen(vm: PosViewModel, onEdit: () -> Unit) {
                                 maxLines = 3, overflow = TextOverflow.Ellipsis,
                             )
                             Text(Money.format(s.total), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                            OrderStatus(sw)
                             Spacer(Modifier.size(4.dp))
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                // The driver is back with the cash: one tap makes the receipt and sends it to EET.
                                 Button(
-                                    onClick = { paying = sw }, shape = RoundedCornerShape(14.dp),
+                                    onClick = { vm.payOrder(sw, cz.flos.core.PaymentMethod.CASH, null) }, shape = RoundedCornerShape(14.dp),
                                     colors = ButtonDefaults.buttonColors(containerColor = FlosMint, contentColor = Color.White),
-                                ) { Text(tr("Zaplaceno")) }
+                                ) { Text(tr("Zaplaceno hotově")) }
+                                if (vm.settings.collectAsState().value.iban != null) androidx.compose.material3.OutlinedButton(
+                                    onClick = { vm.setPaidByHand(true); vm.payOrder(sw, cz.flos.core.PaymentMethod.QR_TRANSFER, null) },
+                                    shape = RoundedCornerShape(14.dp),
+                                ) { Text(tr("Zaplaceno QR")) }
+                                TextButton(onClick = { paying = sw }) { Text(tr("Jiná platba…")) }
                                 TextButton(onClick = { vm.editOrder(sw); onEdit() }) { Icon(Icons.Rounded.Edit, null); Text(tr(" Upravit")) }
                                 TextButton(onClick = { vm.reprintOrder(sw) }) { Icon(Icons.Rounded.Print, null); Text(tr(" Tisk")) }
-                                TextButton(onClick = { cancelling = sw }) { Icon(Icons.Rounded.Block, null); Text(tr(" Zrušit")) }
+                                if (vm.settings.collectAsState().value.tableList.isNotEmpty())
+                                    TextButton(onClick = { moving = sw }) { Text(tr("Na stůl…")) }
+                                TextButton(onClick = { cancelling = sw }) { Icon(Icons.Rounded.Block, null); Text(tr(" Nezaplaceno – zrušit")) }
                                 TextButton(onClick = { handing = sw }) { Text(tr("Předat") + if (s.cashier.isNotBlank()) " (${s.cashier})" else "") }
                             }
                         }
@@ -142,4 +157,17 @@ fun OrdersScreen(vm: PosViewModel, onEdit: () -> Unit) {
             dismissButton = { TextButton(onClick = { cancelling = null }) { Text(tr("Zpět")) } },
         )
     }
+}
+
+/** Where the order is: waiting in the kitchen, ready, with the driver, or waiting for the bank. */
+@Composable
+private fun OrderStatus(sw: SaleWithItems) {
+    val s = sw.sale
+    val qr = cz.flos.core.WebOrders.variableSymbol(s.note) != null
+    val parts = listOfNotNull(
+        if (s.kitchenReadyAt != null) tr("Hotovo z kuchyně") else tr("Připravuje se"),
+        s.cashier.takeIf { it.isNotBlank() }?.let { tr("Obsluha: %s", it) },
+        if (qr) tr("QR na lístku – čeká na banku") else tr("Čeká na platbu"),
+    )
+    Text(parts.joinToString(" · "), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.tertiary)
 }

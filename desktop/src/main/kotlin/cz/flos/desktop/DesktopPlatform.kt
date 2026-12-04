@@ -1,5 +1,6 @@
 package cz.flos.desktop
 
+import androidx.compose.ui.graphics.toAwtImage
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -122,7 +123,27 @@ class DesktopPlatform(override val dataDir: File) : Platform {
         org.jetbrains.skia.Image.makeFromEncoded(bytes).toComposeImageBitmap()
     }.getOrNull()
 
+    override fun shareImage(image: androidx.compose.ui.graphics.ImageBitmap, fileName: String, text: String): Boolean = runCatching {
+        val dir = java.io.File(System.getProperty("user.home"), "Flos").apply { mkdirs() }
+        val file = java.io.File(dir, fileName)
+        javax.imageio.ImageIO.write(image.toAwtImage(), "png", file)
+        java.awt.Toolkit.getDefaultToolkit().systemClipboard.setContents(java.awt.datatransfer.StringSelection(text), null)
+        runCatching { java.awt.Desktop.getDesktop().open(dir) }
+        Unit
+    }.isSuccess
+
     override fun beep() { runCatching { java.awt.Toolkit.getDefaultToolkit().beep() } }
+
+    override fun playChime(volume: Int) {
+        Thread {
+            runCatching {
+                val format = javax.sound.sampled.AudioFormat(cz.flos.core.Chime.SAMPLE_RATE.toFloat(), 16, 1, true, false)
+                val line = javax.sound.sampled.AudioSystem.getSourceDataLine(format)
+                val bytes = cz.flos.core.Chime.bytes(volume)
+                line.open(format); line.start(); line.write(bytes, 0, bytes.size); line.drain(); line.close()
+            }.onFailure { beep() }
+        }.apply { isDaemon = true; name = "flos-chime"; start() }
+    }
 
     @Volatile private var ringing: Thread? = null
 

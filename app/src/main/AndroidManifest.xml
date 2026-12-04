@@ -47,5 +47,15 @@
                 android:value="Point-of-sale till that must keep receiving restaurant orders and ring for them while the screen is off" />
         </service>
         <receiver android:name=".orders.StopAlarmReceiver" android:exported="false" />
+        <!-- Pictures shared from Flos (the staff rota for WhatsApp), from the app's cache only. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.share"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/share_paths" />
+        </provider>
     </application>
 </manifest>

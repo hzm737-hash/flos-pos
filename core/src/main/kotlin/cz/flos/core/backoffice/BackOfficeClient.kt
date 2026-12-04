@@ -20,10 +20,17 @@ import javax.crypto.spec.PBEKeySpec
 @Serializable data class BoBranch(val id: Long = 0, val name: String = "", val address: String = "", val eetIdJednotky: Int? = null)
 @Serializable data class BoMenuPublished(val path: String)
 @Serializable data class BoOk(val ok: Boolean = true)
+/** A website customer who agreed to offers ("Zákazníci z webu"); [total] in Kč. */
+@Serializable data class BoWebCustomer(
+    val id: Long, val name: String, val phone: String, val address: String = "", val orders: Int = 0, val total: Long = 0,
+    val firstAt: Long = 0, val lastAt: Long = 0, val favourites: List<String> = emptyList(), val consentAt: Long = 0,
+)
 @Serializable data class BoStaff(val id: Long, val name: String, val role: String = "CASHIER", val pinHash: String? = null)
 @Serializable data class BoConfig(
     val deviceId: Long, val deviceName: String = "", val eetIdPokl: String = "", val org: BoOrg = BoOrg(), val branch: BoBranch = BoBranch(),
     val staff: List<BoStaff> = emptyList(),
+    /** "Smazat testovací data" in the back office; the till clears its own test data once for each new time. */
+    val testResetAt: Long? = null, val testResetBefore: Long? = null,
 )
 @Serializable data class BoCategory(val id: Long, val name: String, val color: Long = 0xFF2E7D6B, val sortOrder: Int = 0, val deleted: Boolean = false,
     val icon: String = "", val updatedAt: Long = 0)
@@ -49,6 +56,7 @@ import javax.crypto.spec.PBEKeySpec
     val number: String, val createdAt: Long, val total: Long, val received: Long, val payment: String, val cashier: String = "",
     val discountPercent: Int = 0, val cancelled: Boolean = false, val stornoNumber: String? = null, val eetStatus: String? = null,
     val eetPok: String? = null, val items: List<BoSaleItem> = emptyList(),
+    val paymentParts: String? = null, val bankStatus: String? = null,
 )
 @Serializable data class BoUploadResult(val accepted: Int = 0, val updated: Int = 0, val serverTime: Long = 0)
 @Serializable data class BoClock(val userId: Long, val name: String, val action: String, val time: Long)
@@ -165,6 +173,22 @@ class BackOfficeClient(baseUrl: String, private val token: String? = null, priva
     /** Saves the ordering hours and "stop orders"; the back office turns away orders accordingly. */
     fun setOrderControl(c: cz.flos.core.OrderControl): cz.flos.core.OrderControl =
         request("PUT", "/device/order-control", json.encodeToString(cz.flos.core.OrderControl.serializer(), c), cz.flos.core.OrderControl.serializer())
+
+    /** What is sold out now ("Vyprodáno"); the back office then turns away orders with it and the website greys it out. */
+    fun setAvailability(s: cz.flos.core.SoldOut) {
+        request("PUT", "/device/availability", json.encodeToString(cz.flos.core.SoldOut.serializer(), s), BoOk.serializer())
+    }
+
+    /** The sold-out list as the back office keeps it (another till may have changed it). */
+    fun availability(): cz.flos.core.SoldOut = request("GET", "/device/availability", null, cz.flos.core.SoldOut.serializer())
+
+    /** Website customers who agreed to offers, most orders first ([sort]: orders, total, last, name). */
+    fun webCustomers(sort: String = "orders"): List<BoWebCustomer> =
+        request("GET", "/device/web-customers?sort=" + java.net.URLEncoder.encode(sort, "UTF-8"), null,
+            kotlinx.serialization.builtins.ListSerializer(BoWebCustomer.serializer()))
+
+    /** Forgets a website customer (consent withdrawn or asked to be erased). */
+    fun deleteWebCustomer(id: Long): Boolean = request("DELETE", "/device/web-customers/$id", null, BoOk.serializer()).ok
 
     /** Tables with an open bill on this till, so their guests may still order after hours. */
     fun sendOpenTables(tables: List<String>) {

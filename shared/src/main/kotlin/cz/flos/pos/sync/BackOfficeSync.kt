@@ -87,7 +87,8 @@ class BackOfficeSync(
     suspend fun sync(): SyncResult = lock.withLock {
         val c = client()
         val config = withContext(Dispatchers.IO) { c.config() }
-        settings.update { it.copy(boStaff = BackOfficeClient.staffToJson(config.staff), boDeviceName = config.deviceName) }
+        settings.update { it.copy(boStaff = BackOfficeClient.staffToJson(config.staff), boDeviceName = config.deviceName,
+            boTestResetSeen = config.testResetAt?.takeIf { _ -> config.testResetBefore == null }?.toString() ?: it.boTestResetSeen) }
         // First what changed here, then what changed in the back office: the later change wins on both sides.
         val sentCatalog = uploadCatalog(c)
         val cat = withContext(Dispatchers.IO) { c.catalog(settings.state.value.boCatalogSince) }
@@ -229,6 +230,7 @@ class BackOfficeSync(
                 payment = sw.sale.payment, cashier = sw.sale.cashier, discountPercent = sw.sale.discountPercent,
                 cancelled = sw.sale.cancelled, stornoNumber = sw.sale.stornoNumber, eetStatus = record?.status?.name, eetPok = record?.pok,
                 items = sw.items.map { BoSaleItem(remoteIds[it.productId], it.name, it.unitPrice, it.vatPercent, it.quantity, it.discountPercent) },
+                paymentParts = sw.sale.paymentParts, bankStatus = sw.sale.bankStatus,
             )
         }
         withContext(Dispatchers.IO) { c.uploadSales(payload) }

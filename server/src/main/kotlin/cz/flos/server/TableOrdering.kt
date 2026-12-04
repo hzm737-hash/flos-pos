@@ -84,7 +84,9 @@ internal fun Route.menuRoutes(db: Db) {
     get("/menu/{slug}") {
         val slug = call.parameters["slug"].orEmpty()
         val row = db.tx { menuBySlug(slug) }
-        val menu = row?.menu ?: return@get call.respondText("Menu nenalezeno", status = HttpStatusCode.NotFound)
+        val published = row?.menu ?: return@get call.respondText("Menu nenalezeno", status = HttpStatusCode.NotFound)
+        // Sold-out dishes greyed out, sold-out extras not offered.
+        val menu = cz.flos.core.Availability.applyTo(published, db.tx { soldOut(row.orgId) })
         val table = call.request.queryParameters["t"]?.trim()
         val key = call.request.queryParameters["k"]?.trim()
         val canOrder = menu.ordering && validKey(row, table, key)
@@ -96,7 +98,7 @@ internal fun Route.menuRoutes(db: Db) {
             call.response.headers.append("Cache-Control", "no-store")
         } else {
             call.response.headers.append("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src data: 'self'")
-            call.response.headers.append("Cache-Control", "public, max-age=60")
+            call.response.headers.append("Cache-Control", "public, max-age=20")
         }
         val html = when {
             ordering -> cz.flos.core.MenuPage.html(menu, table, key, slug)
@@ -115,6 +117,7 @@ internal fun Route.menuRoutes(db: Db) {
         val menu = row.menu ?: throw ApiError(HttpStatusCode.NotFound, "Menu nenalezeno")
         if (!validKey(row, order.table, order.key)) throw ApiError(HttpStatusCode.Forbidden, "Neplatný QR kód stolu. Naskenujte prosím kód na stole znovu.")
         TableOrders.problem(menu, order)?.let { throw ApiError(HttpStatusCode.BadRequest, it) }
+        requireAvailable(db.tx { cz.flos.core.Availability.soldOutIn(order, menu, soldOut(row.orgId)) }, en = false)
         requireOpen(db.tx { qrOrderStatus(row.orgId, order.table.trim()) })
         if (!GuestThrottle.allow("ip:" + call.clientIp(), 10) || !GuestThrottle.allow("table:${row.orgId}:${order.table.trim()}", 6)) {
             throw ApiError(HttpStatusCode.TooManyRequests, "Příliš mnoho objednávek. Chvíli počkejte nebo zavolejte obsluhu.")

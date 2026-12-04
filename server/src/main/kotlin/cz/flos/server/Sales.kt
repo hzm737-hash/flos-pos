@@ -22,9 +22,9 @@ object Sales {
             if (existing == null) {
                 val id = c.insert(
                     """INSERT INTO sales (org_id, branch_id, device_id, number, created_at, total, received, payment, cashier, discount_percent,
-                       cancelled, storno_number, eet_status, eet_pok, uploaded_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                       cancelled, storno_number, eet_status, eet_pok, uploaded_at, payment_parts, bank_status) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                     device.orgId, device.branchId, device.deviceId, s.number, s.createdAt, s.total, s.received, s.payment, s.cashier,
-                    s.discountPercent, s.cancelled, s.stornoNumber, s.eetStatus, s.eetPok, now,
+                    s.discountPercent, s.cancelled, s.stornoNumber, s.eetStatus, s.eetPok, now, s.paymentParts, s.bankStatus,
                 )
                 for (i in s.items) {
                     c.insert(
@@ -37,8 +37,9 @@ object Sales {
             } else {
                 val (id, wasCancelled) = existing
                 c.update(
-                    "UPDATE sales SET cancelled = ?, storno_number = ?, eet_status = ?, eet_pok = ? WHERE id = ?",
-                    s.cancelled || wasCancelled, s.stornoNumber, s.eetStatus, s.eetPok, id,
+                    // The payment can be changed afterwards on the till (Historie → Upravit), so it follows too.
+                    "UPDATE sales SET cancelled = ?, storno_number = ?, eet_status = ?, eet_pok = ?, payment = ?, received = ?, payment_parts = ?, bank_status = ? WHERE id = ?",
+                    s.cancelled || wasCancelled, s.stornoNumber, s.eetStatus, s.eetPok, s.payment, s.received, s.paymentParts, s.bankStatus, id,
                 )
                 if (s.cancelled && !wasCancelled) Stock.applySale(c, device.orgId, device.branchId, s.number, items(c, id), +1)
                 updated++
@@ -76,6 +77,7 @@ object Sales {
         createdAt = getLong("created_at"), total = getLong("total"), received = getLong("received"), payment = getString("payment"),
         cashier = getString("cashier"), discountPercent = getInt("discount_percent"), cancelled = getBoolean("cancelled"),
         stornoNumber = getString("storno_number"), eetStatus = getString("eet_status"), eetPok = getString("eet_pok"),
+        paymentParts = getString("payment_parts"), bankStatus = getString("bank_status"),
     )
 
     fun cartOf(s: SaleDto) = Cart(

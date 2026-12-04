@@ -22,6 +22,7 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Print
 import androidx.compose.material.icons.rounded.Replay
@@ -29,6 +30,8 @@ import androidx.compose.material.icons.rounded.ShoppingCart
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
@@ -57,6 +60,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import cz.flos.core.Money
+import cz.flos.core.PaymentMethod
 import cz.flos.pos.data.EetRecordEntity
 import cz.flos.pos.data.EetStatus
 import cz.flos.pos.data.SaleStatus
@@ -95,6 +99,7 @@ internal fun ReceiptDetailDialog(
     var editTip by remember { mutableStateOf(false) }
     var confirmTransfer by remember { mutableStateOf(false) }
     var refunding by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf(false) }
     LaunchedEffect(sw) {
         related = vm.relatedReceipts(sw)
         customer = vm.customerName(s.customerId)
@@ -224,6 +229,9 @@ internal fun ReceiptDetailDialog(
                 ) {
                     val paidOk = s.isPaid && !s.cancelled
                     if (s.awaitsTransfer) OutlinedButton(onClick = { confirmTransfer = true }) { Text(tr("Platba přišla")) }
+                    if (paidOk && !s.isRefund) OutlinedButton(onClick = { editing = true }) {
+                        Icon(Icons.Rounded.Edit, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(tr("Upravit"))
+                    }
                     if (paidOk && !s.isRefund) OutlinedButton(onClick = { editTip = true }) { Text(tr("Spropitné")) }
                     if (paidOk) OutlinedButton(onClick = { confirmCancel = true }) {
                         Icon(Icons.Rounded.Block, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(tr("Storno"))
@@ -265,6 +273,8 @@ internal fun ReceiptDetailDialog(
         onDismiss = { editTip = false },
     ) { vm.setTip(s, it); editTip = false }
     if (refunding) RefundDialog(vm, sw, onDismiss = { refunding = false })
+    if (editing) EditReceiptDialog(vm, sw, onDismiss = { editing = false }, onDone = { editing = false; onDismiss() },
+        onItems = { editing = false; onRepeat() })
     if (confirmCancel) {
         var reason by remember { mutableStateOf("") }
         val needReason = vm.settings.collectAsState().value.on(cz.flos.pos.data.AdvFeature.STORNO_REASON)
@@ -331,4 +341,67 @@ private fun LinkRow(label: String, amount: String, onClick: () -> Unit) {
             Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null)
         }
     }
+}
+
+/**
+ * "Upravit" on a paid receipt: change how it was paid (written to the record with who, when and
+ * the old method), or correct the items, which cancels the receipt (storno) and puts the same
+ * items back in the cart to be sold again. Items and prices are never changed on a fiscal receipt.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun EditReceiptDialog(vm: PosViewModel, sw: SaleWithItems, onDismiss: () -> Unit, onDone: () -> Unit, onItems: () -> Unit) {
+    val settings by vm.settings.collectAsState()
+    val s = sw.sale
+    val shown = PaymentMethod.entries.filter { it.name !in settings.hiddenPaymentSet || it == s.paymentMethod }
+    var method by remember { mutableStateOf(s.paymentMethod ?: PaymentMethod.CASH) }
+    var reason by remember { mutableStateOf("") }
+    var print by remember { mutableStateOf(vm.printer.isConfigured(settings)) }
+    var newReceipt by remember { mutableStateOf(false) }
+    var confirmItems by remember { mutableStateOf(false) }
+    LaunchedEffect(method) { newReceipt = vm.paymentChangeNeedsNewReceipt(sw, method) }
+    val same = method == s.paymentMethod && !s.isMixed
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(tr("Upravit účtenku %s", s.number)) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(tr("Způsob platby"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    shown.forEach { m ->
+                        FilterChip(selected = method == m, onClick = { method = m }, label = { Text(tr(m.label)) },
+                            leadingIcon = { Icon(m.icon, null, Modifier.size(18.dp)) })
+                    }
+                }
+                if (s.isMixed) Text(tr("Účtenka byla placena kombinovaně. Po změně bude celá placena jedním způsobem."),
+                    style = MaterialTheme.typography.bodySmall)
+                if (!same) Text(
+                    if (newReceipt) tr("Účtenka je v EET, proto ji Flos stornuje a hned vystaví novou se stejnými položkami a novým způsobem platby.")
+                    else tr("Změní se jen způsob platby. Přehledy, uzávěrka směny i párování plateb z banky se upraví."),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedTextField(reason, { reason = it }, label = { Text(tr("Důvod (nepovinný)")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(print, { print = it }, enabled = vm.printer.isConfigured(settings))
+                    Text(tr("Vytisknout opravenou účtenku"))
+                }
+                HorizontalDivider()
+                Text(tr("Špatné položky nebo ceny?"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                Text(tr("Položky na vydané účtence nejde přepsat. Flos ji stornuje a položky vrátí do košíku, kde je opravíte a znovu zaplatíte."),
+                    style = MaterialTheme.typography.bodySmall)
+                OutlinedButton(onClick = { confirmItems = true }) { Text(tr("Opravit položky (storno + nový doklad)")) }
+            }
+        },
+        confirmButton = {
+            Button(onClick = { vm.changePayment(sw, method, reason, print); onDone() }, enabled = !same) { Text(tr("Uložit změnu")) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(tr("Zpět")) } },
+    )
+    if (confirmItems) AlertDialog(
+        onDismissRequest = { confirmItems = false },
+        title = { Text(tr("Stornovat účtenku %s a opravit položky?", s.number)) },
+        text = { Text(tr("Účtenka se stornuje (storno doklad) a její položky se otevřou v košíku. Po opravě ji zaplaťte jako novou.")) },
+        confirmButton = { Button(onClick = { vm.correctItems(sw, reason); confirmItems = false; onItems() }) { Text(tr("Stornovat a opravit")) } },
+        dismissButton = { TextButton(onClick = { confirmItems = false }) { Text(tr("Zpět")) } },
+    )
 }

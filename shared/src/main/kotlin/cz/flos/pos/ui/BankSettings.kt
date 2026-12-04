@@ -85,6 +85,24 @@ fun BankSettings(vm: PosViewModel, s: AppSettings) {
             Button(onClick = { vm.checkBankNow() }) { Text(tr("Zkontrolovat teď")) }
         }
         state?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+        if (s.bankSource != BankSource.EMAIL) Text(
+            tr("Banka se ptá jen tehdy, když se čeká na platbu (QR na obrazovce, nezaplacená účtenka nebo objednávka): nejdřív každých 30 s, pak řidčeji; jinak jednou za hodinu."),
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            Text(tr("Zvuk při přijetí platby"), Modifier.weight(1f))
+            androidx.compose.material3.Switch(checked = s.paymentChime, onCheckedChange = { on -> vm.updateSettings { it.copy(paymentChime = on) } })
+        }
+        if (s.paymentChime) {
+            Text(tr("Hlasitost zvuku platby: %d %%", s.paymentChimeVolume), style = MaterialTheme.typography.bodySmall)
+            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                androidx.compose.material3.Slider(
+                    value = s.paymentChimeVolume.toFloat(), valueRange = 10f..100f, steps = 8,
+                    onValueChange = { v -> vm.updateSettings { it.copy(paymentChimeVolume = v.toInt()) } }, modifier = Modifier.weight(1f),
+                )
+                androidx.compose.material3.TextButton(onClick = { vm.platform.playChime(s.paymentChimeVolume) }) { Text(tr("Vyzkoušet zvuk")) }
+            }
+        }
     }
 
     Text(tr("Platby ze zahraničí (SEPA QR v EUR)"), style = MaterialTheme.typography.labelLarge)

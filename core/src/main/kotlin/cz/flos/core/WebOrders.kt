@@ -56,6 +56,8 @@ import kotlinx.serialization.Serializable
     val total: Long = 0,
     /** The customer ticked the box agreeing to the terms and the privacy policy. */
     val agreedTerms: Boolean = false,
+    /** The customer agreed to be remembered and to get offers (a separate, optional box on the website). */
+    val marketing: Boolean = false,
     /** For [WebOrders.TABLE]: the table and its signed key, both from the table's QR code (t= and k=). */
     val table: String = "",
     val tableKey: String = "",

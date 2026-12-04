@@ -34,6 +34,11 @@ data class BankCheck(
     val unmatched: Int,
     /** Tips found in this check: sale → tip amount added. */
     val tips: List<Pair<SaleEntity, Long>>,
+    /**
+     * Open delivery / pick-up orders whose QR payment (VS = WEB number on the ticket) arrived: the till
+     * now closes each with a receipt and EET, with the amount paid.
+     */
+    val paidOrders: List<Pair<cz.flos.pos.data.SaleWithItems, Long>> = emptyList(),
 )
 
 /**
@@ -53,6 +58,15 @@ class BankSync(
     private var lastCsobCall = 0L
     /** ČSOB blocks the contract for a while after too many calls (error 1101); no calls until then. */
     private var csobBlockedUntil = 0L
+    /** Times of the recent ČSOB calls: the bank allows 30 in 20 minutes. */
+    private val csobCalls = ArrayDeque<Long>()
+
+    private fun csobAllowed(now: Long): Boolean = synchronized(csobCalls) {
+        while (csobCalls.isNotEmpty() && now - csobCalls.first() >= cz.flos.core.bank.BankPollPolicy.CSOB_WINDOW_MS) csobCalls.removeFirst()
+        cz.flos.core.bank.BankPollPolicy.csobMayCall(now, csobCalls.toList())
+    }
+
+    private fun noteCsobCall(at: Long) = synchronized(csobCalls) { csobCalls.addLast(at) }
 
     suspend fun check(): BankCheck = lock.withLock {
         val s = settings.state.value
@@ -79,10 +93,11 @@ class BankSync(
      */
     private fun readCsob(s: AppSettings): List<IncomingPayment> {
         val now = System.currentTimeMillis()
-        if (now < csobBlockedUntil || now - lastCsobCall < CsobBc.MIN_INTERVAL_MS) return emptyList()
+        if (now < csobBlockedUntil || now - lastCsobCall < cz.flos.core.bank.BankPollPolicy.CSOB_FAST_MS || !csobAllowed(now)) return emptyList()
         val contract = csobContract(s)
         val client = csobClient()
         lastCsobCall = now
+        noteCsobCall(now)
         val since = settings.csobPosition(contract) ?: CsobBc.startTimestamp()
         val list = try {
             client.list(contract, since, appGuid = settings.csobAppGuid())
@@ -129,17 +144,69 @@ class BankSync(
 
     private fun isZip(b: ByteArray) = b.size > 2 && b[0] == 'P'.code.toByte() && b[1] == 'K'.code.toByte()
 
-    private suspend fun process(incoming: List<IncomingPayment>): BankCheck {
-        var added = 0
-        var unmatched = 0
+    /**
+     * A customer may pay the QR code on the screen before the receipt is made: that payment came in
+     * unmatched. Tried again against the receipts now waiting (no bank call). Returns what it confirmed.
+     */
+    suspend fun rematch(): BankCheck = lock.withLock { rematchLocked() }
+
+    private suspend fun rematchLocked(): BankCheck {
         val confirmed = mutableListOf<SaleEntity>()
         val underpaid = mutableListOf<SaleEntity>()
         val tips = mutableListOf<Pair<SaleEntity, Long>>()
+        val paidOrders = mutableListOf<Pair<cz.flos.pos.data.SaleWithItems, Long>>()
+        val since = System.currentTimeMillis() - 24 * 3_600_000L
+        for (e in bank.unmatchedSince(since)) {
+            val p = IncomingPayment(e.sourceId, e.amount, variableSymbol = e.variableSymbol, at = e.bookedAt, counterAccount = e.counterAccount,
+                counterName = e.counterName, message = e.message, currency = e.currency)
+            // Afterwards only by the variable symbol: an amount alone could belong to anything that came in meanwhile.
+            val vs = PaymentMatcher.variableSymbolOf(p) ?: continue
+            // A web order's QR code paid before the order reached the till (or before it was accepted).
+            val order = openOrderPaidBy(p, vs)
+            if (order != null && paidOrders.none { it.first.sale.id == order.sale.id }) {
+                bank.update(e.copy(saleId = order.sale.id, status = BankPaymentStatus.MATCHED.name))
+                paidOrders += order to p.amount
+                continue
+            }
+            val waiting = bank.waitingSales().filter { it.createdAt >= e.readAt - 6 * 3_600_000L && PaymentMatcher.normalizeVs(it.variableSymbol) == vs }
+            if (waiting.isEmpty()) continue
+            val r = PaymentMatcher.match(p, waiting.map { it.expected() })
+            if (r == MatchResult.NoMatch) continue
+            val sale = waiting.first { it.id == r.saleId }
+            val (updated, tipAdded) = apply(sale, r)
+            bank.update(e.copy(saleId = sale.id, status = BankPaymentStatus.MATCHED.name))
+            if (updated.transferStatus == TransferStatus.CONFIRMED) confirmed += updated else underpaid += updated
+            if (tipAdded > 0) tips += updated to tipAdded
+        }
+        return BankCheck(0, confirmed, underpaid, 0, tips, paidOrders)
+    }
+
+    /** An open delivery / pick-up order with this WEB number as its QR symbol, paid in full. */
+    private suspend fun openOrderPaidBy(p: IncomingPayment, vs: String) = sales.openOrderList().firstOrNull { o ->
+        cz.flos.core.WebOrders.variableSymbol(o.sale.note)?.let(PaymentMatcher::normalizeVs) == vs && p.currency.equals("CZK", true) && p.amount >= o.sale.total
+    }
+
+    private suspend fun process(incoming: List<IncomingPayment>): BankCheck {
+        val again = rematchLocked()
+        var added = 0
+        var unmatched = 0
+        val confirmed = again.confirmed.toMutableList()
+        val underpaid = again.underpaid.toMutableList()
+        val tips = again.tips.toMutableList()
+        val paidOrders = again.paidOrders.toMutableList()
         for (p in incoming) {
             if (reportedElsewhere(p)) continue
             val id = bank.insert(p.toEntity())
             if (id < 0) continue // read before
             added++
+            // A web order not closed yet, paid with the QR code on its ticket (driver still on the way).
+            val vs = PaymentMatcher.variableSymbolOf(p)
+            val order = vs?.let { openOrderPaidBy(p, it) }
+            if (order != null && paidOrders.none { it.first.sale.id == order.sale.id }) {
+                bank.update(p.toEntity().copy(id = id, saleId = order.sale.id, status = BankPaymentStatus.MATCHED.name))
+                paidOrders += order to p.amount
+                continue
+            }
             val waiting = bank.waitingSales()
             when (val r = PaymentMatcher.match(p, waiting.map { it.expected() })) {
                 MatchResult.NoMatch -> unmatched++
@@ -152,7 +219,7 @@ class BankSync(
                 }
             }
         }
-        return BankCheck(added, confirmed, underpaid, unmatched, tips)
+        return BankCheck(added, confirmed, underpaid, unmatched, tips, paidOrders)
     }
 
     /**
@@ -205,8 +272,8 @@ class BankSync(
         .ifEmpty { throw IllegalStateException("Chybí token Fio API") }
 
     private fun SaleEntity.expected() =
-        if (isForeign) ExpectedPayment(id, variableSymbol, payAmount!!, bankPaid, payCurrency!!, eurRate)
-        else ExpectedPayment(id, variableSymbol, transferDue, bankPaid)
+        if (isForeign) ExpectedPayment(id, variableSymbol, payAmount!!, bankPaid, payCurrency!!, eurRate, createdAt = createdAt)
+        else ExpectedPayment(id, variableSymbol, transferDue, bankPaid, createdAt = createdAt)
 
     private fun IncomingPayment.toEntity() = BankPaymentEntity(
         sourceId = sourceId, readAt = System.currentTimeMillis(), bookedAt = at, amount = amount, variableSymbol = variableSymbol,
@@ -260,10 +327,12 @@ class BankSync(
             BankSource.CSOB -> {
                 val now = System.currentTimeMillis()
                 if (now < csobBlockedUntil) throw IllegalStateException(CsobBc.faultMessage("1101", null))
-                val wait = CsobBc.MIN_INTERVAL_MS - (now - lastCsobCall)
+                val wait = cz.flos.core.bank.BankPollPolicy.CSOB_FAST_MS - (now - lastCsobCall)
                 if (wait > 0) kotlinx.coroutines.delay(wait)
+                if (!csobAllowed(System.currentTimeMillis())) throw IllegalStateException("ČSOB: limit 30 dotazů za 20 minut je skoro vyčerpán, zkuste to za pár minut")
                 val client = csobClient()
                 lastCsobCall = System.currentTimeMillis()
+                noteCsobCall(lastCsobCall)
                 // A look back without moving the position, so the regular check still gets everything.
                 val list = try {
                     client.list(csobContract(s), CsobBc.startTimestamp(7), appGuid = settings.csobAppGuid())

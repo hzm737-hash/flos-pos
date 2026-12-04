@@ -74,6 +74,10 @@ import kotlinx.serialization.Serializable
     val received: Long = total, val payment: String, val cashier: String = "", val discountPercent: Int = 0,
     val cancelled: Boolean = false, val stornoNumber: String? = null, val eetStatus: String? = null, val eetPok: String? = null,
     val items: List<SaleItemDto> = emptyList(),
+    /** Mixed payment "METHOD:haléře,…" (cz.flos.core.PaymentPart); null = all by [payment]. */
+    val paymentParts: String? = null,
+    /** QR / transfer: WAITING, UNDERPAID or CONFIRMED by the bank. */
+    val bankStatus: String? = null,
 )
 @Serializable data class SalesUpload(val sales: List<SaleDto>)
 @Serializable data class UploadResult(val accepted: Int, val updated: Int, val serverTime: Long)
@@ -97,7 +101,11 @@ import kotlinx.serialization.Serializable
 @Serializable data class PairRequest(val code: String, val appVersion: String = "")
 @Serializable data class PairResponse(val token: String, val config: DeviceConfig)
 @Serializable data class StaffDto(val id: Long, val name: String, val role: String, val pinHash: String?)
-@Serializable data class DeviceConfig(val deviceId: Long, val deviceName: String, val eetIdPokl: String, val org: OrgDto, val branch: BranchDto, val staff: List<StaffDto>)
+@Serializable data class DeviceConfig(
+    val deviceId: Long, val deviceName: String, val eetIdPokl: String, val org: OrgDto, val branch: BranchDto, val staff: List<StaffDto>,
+    /** Set by "Smazat testovací data" in the back office: tills clear their test data once ([testResetBefore] = only older). */
+    val testResetAt: Long? = null, val testResetBefore: Long? = null,
+)
 @Serializable data class CatalogResponse(val serverTime: Long, val categories: List<CategoryDto>, val products: List<ProductDto>)
 
 // ---- EET overview ----

@@ -14,6 +14,17 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.Print
+import androidx.compose.material.icons.rounded.Storefront
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Sell
+import androidx.compose.material.icons.rounded.ReceiptLong
+import androidx.compose.material.icons.rounded.AccountBalance
+import androidx.compose.material.icons.rounded.Print
+import androidx.compose.material.icons.rounded.CloudSync
+import androidx.compose.material.icons.rounded.VerifiedUser
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -41,8 +52,69 @@ import cz.flos.pos.LocalPlatform
 import cz.flos.pos.PrinterDevice
 import cz.flos.pos.print.PrinterType
 
+/** A group of settings on the "Nastavení" list: it opens its own page. */
+private data class SettingsGroup(val key: String, val title: String, val sub: String, val icon: androidx.compose.ui.graphics.vector.ImageVector, val color: androidx.compose.ui.graphics.Color)
+
+/**
+ * Nastavení: a clean list of groups, each opening its own page (company, till look and behaviour, prices,
+ * documents, payments and bank, printers, back office, EET, advanced). Every setting is where it was
+ * before, only sorted into pages.
+ */
 @Composable
 fun SettingsScreen(vm: PosViewModel) {
+    var page by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
+    val groups = listOf(
+        SettingsGroup("company", tr("Firemní údaje"), tr("Název, adresa, IČO, DIČ, patička"), androidx.compose.material.icons.Icons.Rounded.Storefront, FlosColors.Lapis),
+        SettingsGroup("behavior", tr("Chování a vzhled pokladny"), tr("Jazyk, úvodní obrazovka, stoly, tlačítka prodeje"), androidx.compose.material.icons.Icons.Rounded.Palette, FlosColors.Turquoise),
+        SettingsGroup("prices", tr("Ceny, služby a slevy"), tr("Ceníky, happy hour, typy služeb"), androidx.compose.material.icons.Icons.Rounded.Sell, FlosColors.GoldDeep),
+        SettingsGroup("documents", tr("Účtenky, doklady a zprávy"), tr("Vzhled účtenky, platební metody, zprávy zákazníkům"), androidx.compose.material.icons.Icons.Rounded.ReceiptLong, FlosColors.Sky),
+        SettingsGroup("payments", tr("Platby a banka"), tr("Číslo účtu, QR platba, potvrzení z banky, zvuk platby"), androidx.compose.material.icons.Icons.Rounded.AccountBalance, FlosColors.Basil),
+        SettingsGroup("printers", tr("Tiskárny"), tr("Hlavní tiskárna, kuchyně, bar, zkušební tisk"), androidx.compose.material.icons.Icons.Rounded.Print, FlosColors.Tomato),
+        SettingsGroup("backoffice", tr("Data a synchronizace"), tr("Back office, párování, aktualizace"), androidx.compose.material.icons.Icons.Rounded.CloudSync, FlosColors.Plum),
+        SettingsGroup("eet", tr("Fiskalizace EET 2.0"), tr("Certifikát, provozovna, odesílání"), androidx.compose.material.icons.Icons.Rounded.VerifiedUser, FlosColors.LapisDeep),
+        SettingsGroup("advanced", tr("Funkce a expert nastavení"), tr("Volitelné funkce, záloha, testovací data"), androidx.compose.material.icons.Icons.Rounded.Tune, androidx.compose.ui.graphics.Color(0xFF3A4A5C)),
+    )
+    val current = groups.firstOrNull { it.key == page }
+    if (current == null) {
+        FlosBackground(Modifier.fillMaxSize(), watermark = true) {
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(Modifier.widthIn(max = 640.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(tr("Nastavení"), style = MaterialTheme.typography.headlineSmall, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+                    groups.forEach { g ->
+                        androidx.compose.material3.Surface(shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp),
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f), shadowElevation = 1.dp, onClick = { page = g.key }) {
+                            Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                                IconBadge(g.icon, g.color, 44.dp)
+                                Spacer(Modifier.padding(6.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(g.title, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+                                    Text(g.sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                Icon(androidx.compose.material.icons.Icons.Rounded.ChevronRight, null, tint = MaterialTheme.colorScheme.outline)
+                            }
+                        }
+                    }
+                    Text(tr("Flos 0.1.0"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+        return
+    }
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 16.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            androidx.compose.material3.IconButton(onClick = { page = null }) {
+                Icon(androidx.compose.material.icons.Icons.AutoMirrored.Filled.ArrowBack, tr("Zpět"))
+            }
+            IconBadge(current.icon, current.color, 32.dp)
+            Spacer(Modifier.padding(4.dp))
+            Text(current.title, style = MaterialTheme.typography.titleLarge, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+        }
+        if (current.key == "advanced") AdvancedScreen(vm) else SettingsPage(vm, current.key)
+    }
+}
+
+@Composable
+private fun SettingsPage(vm: PosViewModel, page: String) {
     val s by vm.settings.collectAsState()
     val platform = LocalPlatform.current
     var devices by remember(s.printerType) { mutableStateOf<List<PrinterDevice>?>(null) }
@@ -58,6 +130,7 @@ fun SettingsScreen(vm: PosViewModel) {
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Column(Modifier.widthIn(max = 640.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (page == "behavior") {
             Section("Jazyk / Language")
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Language.entries.forEach { l ->
@@ -65,6 +138,13 @@ fun SettingsScreen(vm: PosViewModel) {
                 }
             }
 
+            Section(tr("Úvodní obrazovka a prodej"))
+            SwitchRow(tr("Po spuštění ukázat úvodní obrazovku s dlaždicemi"), s.startOnHome) { v -> vm.updateSettings { it.copy(startOnHome = v) } }
+            SwitchRow(tr("Tlačítko „Půl na půl“ na prodeji"), s.halfHalfButton) { v -> vm.updateSettings { it.copy(halfHalfButton = v) } }
+            SwitchRow(tr("Tlačítko „Prodej na váhu“ na prodeji"), s.weightSaleButton) { v -> vm.updateSettings { it.copy(weightSaleButton = v) } }
+            }
+
+            if (page == "company") {
             Section(tr("Provozovna"))
             Field(tr("Název provozovny"), s.businessName) { v -> vm.updateSettings { it.copy(businessName = v) } }
             Field(tr("Adresa – ulice"), s.address1) { v -> vm.updateSettings { it.copy(address1 = v) } }
@@ -76,15 +156,19 @@ fun SettingsScreen(vm: PosViewModel) {
             SwitchRow(tr("Plátce DPH"), s.vatPayer) { v -> vm.updateSettings { it.copy(vatPayer = v) } }
             Field(tr("Patička účtenky"), s.footer) { v -> vm.updateSettings { it.copy(footer = v) } }
             Field(tr("Jméno obsluhy"), s.cashier) { v -> vm.updateSettings { it.copy(cashier = v) } }
+            }
 
+            if (page == "behavior") {
             Section(tr("Stoly"))
             Field(tr("Názvy stolů oddělené čárkou (prázdné = bez mapy stolů)"), s.tables) { v -> vm.updateSettings { it.copy(tables = v) } }
             Text(tr("Stolů: %d", s.tableList.size), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
 
-            PricingSettings(vm, s)
+            if (page == "prices") PricingSettings(vm, s)
 
-            AdminSettings(vm, s)
+            if (page == "documents") AdminSettings(vm, s)
 
+            if (page == "payments") {
             Section(tr("QR platba"))
             val iban = s.iban
             OutlinedTextField(
@@ -104,8 +188,11 @@ fun SettingsScreen(vm: PosViewModel) {
                 },
                 modifier = Modifier.fillMaxWidth(),
             )
+            BankSettings(vm, s)
+            }
 
-            Section(tr("Tiskárna"))
+            if (page == "printers") {
+            Section(tr("Hlavní tiskárna (účtenky)"))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 platform.printerTypes.forEach { t ->
                     FilterChip(selected = s.printerType == t, onClick = { vm.updateSettings { it.copy(printerType = t) } }, label = { Text(platform.printerTypeLabel(t)) })
@@ -178,12 +265,15 @@ fun SettingsScreen(vm: PosViewModel) {
                 }
                 OutlinedButton(onClick = { vm.openDrawer() }, enabled = vm.printer.isConfigured(s)) { Text(tr("Otevřít zásuvku")) }
             }
+            OutlinedButton(onClick = { vm.testCzech() }, enabled = vm.printer.isConfigured(s)) { Text(tr("Test češtiny")) }
+            Text(tr("Když se místo č, ř, ů tisknou jiné znaky, zkuste jinou znakovou sadu výše."),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            PrinterProfilesSection(vm)
+            }
 
-            BackOfficeSettings(vm, s)
-            EetSettings(vm, s)
-            BankSettings(vm, s)
+            if (page == "backoffice") BackOfficeSettings(vm, s)
+            if (page == "eet") EetSettings(vm, s)
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
-            Text(tr("Flos 0.1.0"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

@@ -67,6 +67,10 @@ fun AdminSettings(vm: PosViewModel, s: AppSettings) {
     SwitchRow(tr("Tisknout jméno obsluhy"), s.receiptShowCashier) { v -> vm.updateSettings { it.copy(receiptShowCashier = v) } }
     SwitchRow(tr("Sazba DPH u každé položky"), s.receiptItemVat) { v -> vm.updateSettings { it.copy(receiptItemVat = v) } }
     SwitchRow(tr("Velká celková částka"), s.receiptBigTotal) { v -> vm.updateSettings { it.copy(receiptBigTotal = v) } }
+    SwitchRow(tr("Přehlednější účtenka (větší písmo, „2 ks x“, KOPIE, číslo a čas dole)"), s.receiptModern) { v -> vm.updateSettings { it.copy(receiptModern = v) } }
+    SwitchRow(tr("Tisknout názvy bez čísla z menu („25. Tutta Fresca“ → „Tutta Fresca“)"), s.printStripNumbers) { v -> vm.updateSettings { it.copy(printStripNumbers = v) } }
+    Text(tr("Háčky a čárky (č, ř, Kč) se tisknou, když je u tiskárny zvolena kódová stránka CP852 nebo Windows-1250. Vyzkoušejte tlačítkem „Test češtiny“ v nastavení tiskárny."),
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     Field(tr("Druhý řádek patičky (Instagram, Wi-Fi heslo…)"), s.receiptExtraFooter) { v -> vm.updateSettings { it.copy(receiptExtraFooter = v) } }
     Field(tr("Podmínky na nabídkách a zálohových fakturách"), s.documentTerms) { v -> vm.updateSettings { it.copy(documentTerms = v) } }
     NumberField(tr("Platnost cenové nabídky (dní)"), s.quoteValidDays, 1..365) { v -> vm.updateSettings { it.copy(quoteValidDays = v) } }
@@ -75,6 +79,7 @@ fun AdminSettings(vm: PosViewModel, s: AppSettings) {
     if (preview) {
         val sample = remember(s) {
             val cart = Cart().add(1, "Cappuccino", 7500, VatRate.REDUCED).add(2, "Croissant", 4500, VatRate.REDUCED, 2.0)
+                .add(3, "½ 3. Diavola + ½ 1. Margherita + Rukola (½ 1. Margherita)", 19000, VatRate.REDUCED)
             ReceiptLayout.toPlainText(ReceiptLayout(s.paperWidth.chars).layout(s.business,
                 Receipt("2026-000123", LocalDateTime.now(), s.cashier.ifBlank { "Eva" }, cart, PaymentMethod.CARD)), s.paperWidth.chars)
         }

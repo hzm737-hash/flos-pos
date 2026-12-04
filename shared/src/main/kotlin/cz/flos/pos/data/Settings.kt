@@ -214,6 +214,40 @@ data class AppSettings(
     val orderAlarmVolume: Int = 100,
     /** Android: keep checking for orders and ring also with the screen off (a notification stays shown). */
     val orderBackground: Boolean = false,
+    /** Where the restaurant delivers, e.g. "Opava"; shown in the customer app, the address must mention it. */
+    val webDeliveryArea: String = "",
+    /** Smallest delivery order in Kč (items, without the fee) in the customer app; 0 = no minimum. */
+    val webMinOrder: Int = 0,
+    /** Delivery fee in Kč the customer app adds to delivery orders (0 = none). */
+    val webDeliveryFee: Int = 0,
+    /** Newest "Smazat testovací data" time the back office announced (epoch ms as text). */
+    val boTestResetSeen: String = "",
+    /** Time of the back office "Smazat testovací data" this till has already done (epoch ms as text). */
+    val boTestResetDone: String = "",
+    /** More printers (kitchen, bar, second receipt printer) as JSON, see cz.flos.core.PrinterProfile. */
+    val printerProfilesJson: String = "",
+    /** The till opens on the home screen with big tiles (otherwise straight on Prodej). */
+    val startOnHome: Boolean = true,
+    /** Staff rota (Rozpis směn) as JSON, see cz.flos.core.StaffSchedule. */
+    val staffScheduleJson: String = "",
+    /** Menu numbers left out of names on every print ("25. Tutta Fresca" prints "Tutta Fresca"). */
+    val printStripNumbers: Boolean = true,
+    /** The clearer receipt: bigger item names, "2 ks x" lines, big total, KOPIE banner, number/time/till at the bottom. */
+    val receiptModern: Boolean = true,
+    /** The scale button "Prodej na váhu" on the sale screen. */
+    val weightSaleButton: Boolean = true,
+    /** The "Půl na půl" button on the sale screen (half & half pizza in one line). */
+    val halfHalfButton: Boolean = true,
+    /** What is sold out now ("Vyprodáno"), as cz.flos.core.SoldOut JSON; empty = nothing. */
+    val soldOutJson: String = "",
+    /** After the ring is muted, a short soft beep every so many minutes while an order still waits; 0 = never. */
+    val orderRemindMinutes: Int = 2,
+    /** Print the receipt when the bank confirms a web order paid with the QR code on its ticket (the customer is usually not in the shop). */
+    val deliveryPaidPrint: Boolean = false,
+    /** Volume of the payment chime, 10–100 %. */
+    val paymentChimeVolume: Int = 80,
+    /** A soft "ding-ding" and a green banner when the bank confirms a payment. */
+    val paymentChime: Boolean = true,
 ) {
     /** The ordering hours and "stop orders" as the back office keeps them. */
     val orderControl: cz.flos.core.OrderControl get() = cz.flos.core.OrderControl(
@@ -278,7 +312,8 @@ data class AppSettings(
                 web.takeIf { it.isNotBlank() },
             ),
             registry = registry,
-            style = cz.flos.core.ReceiptStyle(receiptShowCashier, receiptItemVat, receiptBigTotal, receiptExtraFooter, documentTerms),
+            style = cz.flos.core.ReceiptStyle(receiptShowCashier, receiptItemVat, receiptBigTotal, receiptExtraFooter, documentTerms,
+                modern = receiptModern, stripNumbers = printStripNumbers, tillName = boDeviceName),
         )
 }
 
@@ -417,6 +452,23 @@ class SettingsStore(private val prefs: KeyValueStore) {
             orderAlarmSound = str("orderAlarmSound", d.orderAlarmSound),
             orderAlarmVolume = int("orderAlarmVolume", d.orderAlarmVolume).coerceIn(10, 100),
             orderBackground = bool("orderBackground", d.orderBackground),
+            webDeliveryArea = str("webDeliveryArea", d.webDeliveryArea),
+            webMinOrder = int("webMinOrder", d.webMinOrder),
+            webDeliveryFee = int("webDeliveryFee", d.webDeliveryFee),
+            boTestResetSeen = str("boTestResetSeen", d.boTestResetSeen),
+            boTestResetDone = str("boTestResetDone", d.boTestResetDone),
+            printerProfilesJson = str("printerProfilesJson", d.printerProfilesJson),
+            startOnHome = bool("startOnHome", d.startOnHome),
+            staffScheduleJson = str("staffScheduleJson", d.staffScheduleJson),
+            printStripNumbers = bool("printStripNumbers", d.printStripNumbers),
+            receiptModern = bool("receiptModern", d.receiptModern),
+            weightSaleButton = bool("weightSaleButton", d.weightSaleButton),
+            halfHalfButton = bool("halfHalfButton", d.halfHalfButton),
+            soldOutJson = str("soldOutJson", d.soldOutJson),
+            orderRemindMinutes = int("orderRemindMinutes", d.orderRemindMinutes),
+            deliveryPaidPrint = bool("deliveryPaidPrint", d.deliveryPaidPrint),
+            paymentChimeVolume = int("paymentChimeVolume", d.paymentChimeVolume),
+            paymentChime = bool("paymentChime", d.paymentChime),
             eurCashRate = str("eurCashRate", d.eurCashRate),
         )
     }
@@ -610,6 +662,23 @@ class SettingsStore(private val prefs: KeyValueStore) {
                 "orderAlarmSound" to s.orderAlarmSound,
                 "orderAlarmVolume" to s.orderAlarmVolume.toString(),
                 "orderBackground" to s.orderBackground.toString(),
+                "webDeliveryArea" to s.webDeliveryArea,
+                "webMinOrder" to s.webMinOrder.toString(),
+                "webDeliveryFee" to s.webDeliveryFee.toString(),
+                "boTestResetSeen" to s.boTestResetSeen,
+                "boTestResetDone" to s.boTestResetDone,
+                "printerProfilesJson" to s.printerProfilesJson,
+                "startOnHome" to s.startOnHome.toString(),
+                "staffScheduleJson" to s.staffScheduleJson,
+                "printStripNumbers" to s.printStripNumbers.toString(),
+                "receiptModern" to s.receiptModern.toString(),
+                "weightSaleButton" to s.weightSaleButton.toString(),
+                "halfHalfButton" to s.halfHalfButton.toString(),
+                "soldOutJson" to s.soldOutJson,
+                "orderRemindMinutes" to s.orderRemindMinutes.toString(),
+                "deliveryPaidPrint" to s.deliveryPaidPrint.toString(),
+                "paymentChimeVolume" to s.paymentChimeVolume.toString(),
+                "paymentChime" to s.paymentChime.toString(),
                 "eurCashRate" to s.eurCashRate,
             )
 

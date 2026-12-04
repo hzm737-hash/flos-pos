@@ -28,6 +28,9 @@ import androidx.compose.material.icons.rounded.PointOfSale
 import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
@@ -60,10 +63,13 @@ import androidx.compose.ui.unit.dp
 import cz.flos.pos.LocalPlatform
 
 enum class Screen(val label: String, val icon: ImageVector, val onPhoneBar: Boolean) {
+    HOME("Domů", Icons.Rounded.Home, true),
     SELL("Prodej", Icons.Rounded.PointOfSale, true),
     TABLES("Stoly", Icons.Rounded.TableRestaurant, true),
     ORDERS("Objednávky", Icons.Rounded.DeliveryDining, true),
-    HISTORY("Účtenky", Icons.Rounded.ReceiptLong, true),
+    HISTORY("Účtenky", Icons.Rounded.ReceiptLong, false),
+    SHIFTS("Uzávěrky směn", Icons.Rounded.History, false),
+    SCHEDULE("Rozpis směn", Icons.Rounded.CalendarMonth, false),
     PRODUCTS("Produkty", Icons.Rounded.Inventory2, false),
     REPORT("Uzávěrka", Icons.Rounded.Insights, false),
     STATS("Statistiky", Icons.Rounded.BarChart, false),
@@ -106,7 +112,7 @@ fun FlosScreen(vm: PosViewModel) {
 
 @Composable
 private fun FlosRoot(vm: PosViewModel) {
-    var screen by rememberSaveable { mutableStateOf(Screen.SELL) }
+    var screen by rememberSaveable { mutableStateOf(if (vm.settings.value.startOnHome) Screen.HOME else Screen.SELL) }
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(Unit) { vm.messages.collect { snackbar.showSnackbar(it) } }
     val wide = isWide()
@@ -161,6 +167,8 @@ private fun FlosRoot(vm: PosViewModel) {
         }
         // Orders from the tables and the website: ringing, taken now or not, and "stop orders".
         OrderControlBar(vm)
+        // A bank payment that just arrived: big and green, on every screen.
+        PaymentArrivedBanner(vm)
         Row(Modifier.fillMaxSize()) {
             // Ten screens do not fit the height of a landscape tablet, so the rail scrolls.
             if (wide) NavigationRail(Modifier.verticalScroll(rememberScrollState())) {
@@ -177,13 +185,16 @@ private fun FlosRoot(vm: PosViewModel) {
                 Screen.SETTINGS, Screen.ADVANCED -> cz.flos.core.Permission.SETTINGS
                 Screen.PRODUCTS, Screen.PRODUCT_TOOLS -> cz.flos.core.Permission.PRODUCTS
                 Screen.STATS, Screen.RECEIPT_STATS -> cz.flos.core.Permission.STATISTICS
-                Screen.REPORT -> cz.flos.core.Permission.CLOSE_SHIFT
+                Screen.REPORT, Screen.SHIFTS -> cz.flos.core.Permission.CLOSE_SHIFT
                 Screen.DOCUMENTS -> cz.flos.core.Permission.DOCUMENTS
                 else -> null
             }
             if (needs != null && settings.permissions.isNotEmpty() && !vm.can(needs)) NoPermission(tr(needs.label)) else
             when (screen) {
+                Screen.HOME -> HomeScreen(vm, open = { screen = it })
                 Screen.SELL -> SellScreen(vm)
+                Screen.SHIFTS -> ShiftsScreen(vm)
+                Screen.SCHEDULE -> ScheduleScreen(vm)
                 Screen.TABLES -> TablesScreen(vm, onOpen = { screen = Screen.SELL })
                 Screen.STATS -> StatsScreen(vm)
                 Screen.RECEIPT_STATS -> ReceiptStatsScreen(vm)

@@ -16,7 +16,7 @@ object I18n {
     @Volatile var language: Language = Language.CS
 
     fun tr(cs: String, vararg args: Any?): String {
-        val text = if (language == Language.EN) En.strings[cs] ?: cs else cs
+        val text = if (language == Language.EN) En.strings[cs] ?: EnRound6.strings[cs] ?: cs else cs
         return if (args.isEmpty()) text else String.format(Locale.ROOT, text, *args)
     }
 }

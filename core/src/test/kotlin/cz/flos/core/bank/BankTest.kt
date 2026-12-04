@@ -62,12 +62,22 @@ class BankTest {
         assertEquals(MatchResult.Paid(7, 26000, 1000), second)
     }
 
-    @Test fun exactAmountWithoutSymbolOnlyWhenUnambiguous() {
+    @Test fun exactAmountWithoutSymbol() {
         val one = listOf(ExpectedPayment(1, "11", 15000), ExpectedPayment(2, "12", 9900))
         assertEquals(MatchResult.Paid(1, 15000, 0), PaymentMatcher.match(IncomingPayment("a", 15000), one))
-        val two = one + ExpectedPayment(3, "13", 15000)
-        assertEquals(MatchResult.NoMatch, PaymentMatcher.match(IncomingPayment("b", 15000), two))
         assertEquals(MatchResult.NoMatch, PaymentMatcher.match(IncomingPayment("c", 15000, currency = "EUR"), one))
+        assertEquals(MatchResult.NoMatch, PaymentMatcher.match(IncomingPayment("d", 12345), one))
+    }
+
+    @Test fun sameTotalGoesToTheOldestReceiptMadeBeforeThePayment() {
+        val hour = 3_600_000L
+        val waiting = listOf(ExpectedPayment(5, "15", 15000, createdAt = 3 * hour), ExpectedPayment(3, "13", 15000, createdAt = 2 * hour),
+            ExpectedPayment(9, "19", 15000, createdAt = 9 * hour))
+        assertEquals(MatchResult.Paid(3, 15000, 0), PaymentMatcher.match(IncomingPayment("a", 15000, at = 4 * hour), waiting))
+        // The receipt made after the payment is skipped; only it left means no match by amount.
+        assertEquals(MatchResult.NoMatch, PaymentMatcher.match(IncomingPayment("b", 15000, at = 4 * hour), waiting.filter { it.saleId == 9L } + ExpectedPayment(8, "18", 15000, createdAt = 8 * hour)))
+        // The symbol still wins over the amount.
+        assertEquals(MatchResult.Paid(9, 15000, 0), PaymentMatcher.match(IncomingPayment("c", 15000, "19", at = 10 * hour), waiting))
     }
 
     @Test fun readsMultipartQuotedPrintableAndHtml() {

@@ -67,18 +67,46 @@ object Reports {
 
     fun salesCsv(sales: List<SaleDto>, branchNames: Map<Long, String>): String = buildString {
         append('﻿') // BOM so Excel opens Czech characters correctly
-        appendLine("Datum;Číslo;Provozovna;Pokladna;Platba;Obsluha;Celkem;Přijato;Základ 21 %;DPH 21 %;Základ 12 %;DPH 12 %;Osvobozeno;Storno;EET stav;POK")
+        appendLine("Datum;Číslo;Provozovna;Pokladna;Platba;Obsluha;Celkem;Přijato;Základ 21 %;DPH 21 %;Základ 12 %;DPH 12 %;Osvobozeno;Storno;EET stav;POK;" +
+            PAY_COLUMNS.joinToString(";") { it.second } + ";Potvrzeno bankou")
         val fmt = DateTimeFormatter.ofPattern("d.M.yyyy HH:mm:ss").withZone(ZONE)
         for (s in sales.sortedBy { it.createdAt }) {
             val vat = Sales.cartOf(s).vatBreakdown().associateBy { it.rate.percent }
             val cols = listOf(
-                fmt.format(Instant.ofEpochMilli(s.createdAt)), s.number, branchNames[s.branchId] ?: "", s.deviceId.toString(), s.payment, s.cashier,
+                fmt.format(Instant.ofEpochMilli(s.createdAt)), s.number, branchNames[s.branchId] ?: "", s.deviceId.toString(), paymentLabel(s), s.cashier,
                 csvMoney(s.total), csvMoney(s.received),
                 csvMoney(vat[21]?.base ?: 0), csvMoney(vat[21]?.vat ?: 0), csvMoney(vat[12]?.base ?: 0), csvMoney(vat[12]?.vat ?: 0), csvMoney(vat[0]?.gross ?: 0),
                 if (s.cancelled) "ano" else "", s.eetStatus ?: "", s.eetPok ?: "",
-            )
+            ) + byMethod(s).let { m -> PAY_COLUMNS.map { (k, _) -> m[k]?.let(::csvMoney) ?: "" } } + bankConfirmed(s)
             appendLine(cols.joinToString(";") { csv(it) })
         }
+    }
+
+    /** Payment methods in their own columns of the sales CSV (a mixed payment fills several). */
+    private val PAY_COLUMNS = listOf(
+        "CASH" to "Hotově", "CARD" to "Kartou", "QR_TRANSFER" to "QR platba", "BANK_TRANSFER" to "Převod",
+        "MEAL_VOUCHER" to "Stravenky", "INVOICE" to "Faktura",
+    )
+
+    /** How much was paid by each method: the parts of a mixed payment, else the whole amount by [SaleDto.payment]. */
+    fun byMethod(s: SaleDto): Map<String, Long> {
+        val parts = cz.flos.core.PaymentPart.parse(s.paymentParts)
+        return if (parts.size > 1) parts.groupBy { it.method.name }.mapValues { (_, l) -> l.sumOf { it.amount } } else mapOf(s.payment to s.received)
+    }
+
+    /** "Hotově", "QR platba" or "Stravenky + Hotově" for a mixed payment. */
+    fun paymentLabel(s: SaleDto): String {
+        val label = { k: String -> PAY_COLUMNS.firstOrNull { it.first == k }?.second ?: k }
+        val parts = cz.flos.core.PaymentPart.parse(s.paymentParts)
+        return if (parts.size > 1) parts.joinToString(" + ") { label(it.method.name) } else label(s.payment)
+    }
+
+    /** "ano" / "ne" for a QR or transfer payment, empty for the others. */
+    private fun bankConfirmed(s: SaleDto): String = when {
+        s.bankStatus == "CONFIRMED" -> "ano"
+        s.bankStatus != null -> "ne"
+        byMethod(s).keys.any { it == "QR_TRANSFER" || it == "BANK_TRANSFER" } -> "ne"
+        else -> ""
     }
 
     fun itemsCsv(sales: List<SaleDto>): String = buildString {
@@ -114,7 +142,11 @@ object Reports {
             appendLine("""        <pro:number><typ:numberRequested>${xml(s.number.filter { it.isLetterOrDigit() }.takeLast(10))}</typ:numberRequested></pro:number>""")
             appendLine("""        <pro:date>${date.format(Instant.ofEpochMilli(s.createdAt))}</pro:date>""")
             appendLine("""        <pro:text>Účtenka ${xml(s.number)}</pro:text>""")
-            appendLine("""        <pro:paymentType><typ:paymentType>${if (s.payment == "CASH") "cash" else if (s.payment == "CARD") "creditcard" else "draft"}</typ:paymentType></pro:paymentType>""")
+            appendLine("""        <pro:paymentType><typ:paymentType>${pohodaPayment(s)}</typ:paymentType></pro:paymentType>""")
+            val note = paymentLabel(s) + byMethod(s).takeIf { it.size > 1 }?.entries?.joinToString(", ", " (", ")") { (k, v) ->
+                (PAY_COLUMNS.firstOrNull { it.first == k }?.second ?: k) + " " + Money.format(v) } .orEmpty() +
+                (if (bankConfirmed(s).isNotEmpty()) ", potvrzeno bankou: " + bankConfirmed(s) else "")
+            appendLine("""        <pro:note>Platba: ${xml(note)}</pro:note>""")
             appendLine("""      </pro:prodejkaHeader>""")
             appendLine("""      <pro:prodejkaDetail>""")
             val factor = if (cart.subtotal == 0L) 1.0 else cart.total.toDouble() / cart.subtotal
@@ -134,6 +166,17 @@ object Reports {
             appendLine("""  </dat:dataPackItem>""")
         }
         appendLine("</dat:dataPack>")
+    }
+
+    /**
+     * POHODA "forma úhrady" (only its standard values): cash (also meal vouchers, taken like cash),
+     * creditcard, draft (transfer, QR, invoice). A mixed payment uses its biggest part; the note lists every part.
+     */
+    private fun pohodaPayment(s: SaleDto): String = when (byMethod(s).maxByOrNull { it.value }?.key ?: s.payment) {
+        "CASH" -> "cash"
+        "CARD" -> "creditcard"
+        "MEAL_VOUCHER" -> "cash"
+        else -> "draft"
     }
 
     private fun pohodaRate(percent: Int) = when (percent) { 21 -> "high"; 12 -> "low"; else -> "none" }

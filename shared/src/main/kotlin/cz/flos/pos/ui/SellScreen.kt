@@ -1,5 +1,7 @@
 package cz.flos.pos.ui
 
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -48,6 +50,7 @@ import androidx.compose.material.icons.rounded.RoomService
 import cz.flos.core.LineNote
 import cz.flos.pos.data.AdvFeature
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Scale
 import androidx.compose.material.icons.rounded.ShoppingBag
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -105,6 +108,8 @@ fun SellScreen(vm: PosViewModel) {
     var splitting by remember { mutableStateOf(false) }
     var partToPay by remember { mutableStateOf<Map<Int, Double>?>(null) }
     var showCartOnPhone by rememberSaveable { mutableStateOf(false) }
+    // "Zaplatit hned" in the weight dialog: straight to the payment.
+    androidx.compose.runtime.LaunchedEffect(Unit) { vm.payRequests.collect { if (vm.cart.value.items.isNotEmpty()) paying = true } }
 
     if (isWide()) {
         Row(Modifier.fillMaxSize()) {
@@ -172,7 +177,7 @@ fun SellScreen(vm: PosViewModel) {
         }
     }
     if (splitting) {
-        SplitDialog(cart, onDismiss = { splitting = false }) { selection ->
+        SplitDialog(vm, cart, onDismiss = { splitting = false }) { selection ->
             splitting = false
             partToPay = selection
         }
@@ -190,8 +195,20 @@ fun SellScreen(vm: PosViewModel) {
 
 /** Split bill: choose how many of each line this guest pays; the rest stays open. */
 @Composable
-private fun SplitDialog(cart: Cart, onDismiss: () -> Unit, onPay: (Map<Int, Double>) -> Unit) {
+private fun SplitDialog(vm: PosViewModel, cart: Cart, onDismiss: () -> Unit, onPay: (Map<Int, Double>) -> Unit) {
     var chosen by remember { mutableStateOf(mapOf<Int, Double>()) }
+    // "+ Přidat položku": what is added here goes straight into this guest's part.
+    var adding by remember { mutableStateOf(false) }
+    var before by remember { mutableStateOf<Cart?>(null) }
+    androidx.compose.runtime.LaunchedEffect(cart) {
+        val b = before ?: return@LaunchedEffect
+        before = null
+        cart.items.forEachIndexed { i, item ->
+            val old = b.items.getOrNull(i)?.takeIf { it.productId == item.productId && it.name == item.name }?.quantity ?: 0.0
+            if (item.quantity > old) chosen = chosen + (i to Qty.norm((chosen[i] ?: 0.0) + item.quantity - old))
+        }
+    }
+    if (adding) AddToPartDialog(vm, onDismiss = { adding = false }) { add -> before = cart; add(); adding = false }
     val part = cz.flos.core.Cart(
         cart.items.mapIndexedNotNull { i, item -> (chosen[i] ?: 0.0).takeIf { it >= Qty.MIN }?.let { item.copy(quantity = it) } },
         cart.discountPercent,
@@ -219,6 +236,7 @@ private fun SplitDialog(cart: Cart, onDismiss: () -> Unit, onPay: (Map<Int, Doub
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton(onClick = { chosen = cart.items.indices.associateWith { cart.items[it].quantity } }) { Text(tr("Vybrat vše")) }
                     TextButton(onClick = { chosen = emptyMap() }) { Text(tr("Nic")) }
+                    TextButton(onClick = { adding = true }) { Icon(Icons.Rounded.Add, null); Text(" " + tr("Přidat položku")) }
                 }
             }
         },
@@ -245,8 +263,17 @@ private fun ProductGrid(vm: PosViewModel, modifier: Modifier = Modifier) {
     val scope = rememberCoroutineScope()
     var choosing by remember { mutableStateOf<Pair<ProductEntity, List<OptionGroup>>?>(null) }
     val settings by vm.settings.collectAsState()
+    val soldOut by vm.soldOut.collectAsState()
+    // Sold by weight: grams and price per kg (Prodej na váhu).
+    var weighing by remember { mutableStateOf<ProductEntity?>(null) }
+    var weighFree by remember { mutableStateOf(false) }
+    weighing?.let { p -> WeightSaleDialog(vm, p, onDismiss = { weighing = null }) }
+    if (weighFree) WeightSaleDialog(vm, null, onDismiss = { weighFree = false })
+    var halfHalf by remember { mutableStateOf(false) }
+    if (halfHalf) HalfHalfDialog(vm, onDismiss = { halfHalf = false })
     choosing?.let { (p, groups) ->
-        ProductPickDialog(p, groups, LineNote.quickNotes(settings.quickNotes), showNotes = settings.on(AdvFeature.NOTES), onDismiss = { choosing = null }) { name, price ->
+        ProductPickDialog(p, groups, LineNote.quickNotes(settings.quickNotes), showNotes = settings.on(AdvFeature.NOTES), onDismiss = { choosing = null },
+            soldOut = { soldOut.extraOff(it) }) { name, price ->
             if (p.openPrice) vm.addOpenPrice(p, name, price) else vm.addToCart(p, name, price)
             choosing = null
         }
@@ -300,19 +327,20 @@ private fun ProductGrid(vm: PosViewModel, modifier: Modifier = Modifier) {
                 )
             }
             if (settings.on(AdvFeature.OPEN_PRICE)) IconButton(onClick = { manualItem = true }) { Icon(Icons.Rounded.EditNote, tr("Ruční položka")) }
+            // Half & half pizza: one line with both halves and their extras.
+            if (settings.halfHalfButton) {
+                Spacer(Modifier.width(6.dp))
+                FilterChip(selected = false, onClick = { halfHalf = true }, shape = RoundedCornerShape(50),
+                    label = { Text(tr("Půl na půl"), fontWeight = FontWeight.Bold) })
+            }
+            if (settings.weightSaleButton) IconButton(onClick = { weighFree = true }) { Icon(Icons.Rounded.Scale, tr("Prodej na váhu")) }
         }
         PricingChips(vm)
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            item { FilterChip(selected = selected == null, onClick = { selected = null }, label = { Text(tr("Vše")) }, shape = RoundedCornerShape(50)) }
-            items(categories, key = { it.id }) { c ->
-                FilterChip(
-                    selected = selected == c.id, onClick = { selected = c.id }, label = { Text(c.name) }, shape = RoundedCornerShape(50),
-                    leadingIcon = ProductIcons.of(c.icon)?.let { icon -> { Icon(icon, null, Modifier.size(18.dp)) } },
-                )
-            }
+        // Hold a category and drag it left or right to change the order; "Vyprodáno" lists what is switched off.
+        var soldOutList by remember { mutableStateOf(false) }
+        if (soldOutList) SoldOutDialog(vm) { soldOutList = false }
+        CategoryChips(categories, selected, onSelect = { selected = it }, onReorder = { vm.reorderCategories(it) }) {
+            SoldOutButton(vm) { soldOutList = true }
         }
         if (shown.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -328,15 +356,23 @@ private fun ProductGrid(vm: PosViewModel, modifier: Modifier = Modifier) {
         ) {
             items(shown, key = { it.id }) { p ->
                 val category = p.categoryId?.let(byId::get)
-                ProductTile(
+                ProductTileV2(
                     p,
                     color = category?.let { Color(it.color) } ?: MaterialTheme.colorScheme.primary,
-                    iconKey = p.icon ?: category?.icon,
+                    icon = ProductIcons.of(p.icon ?: category?.icon),
                     photo = productPhoto(vm, p.image),
-                ) {
-                    val groups = vm.optionGroupsFor(p)
-                    if (groups.isEmpty() && !p.openPrice) vm.addToCart(p) else choosing = p to groups
-                }
+                    soldOut = soldOut.productOff(p.id, name = p.name),
+                    onSoldOut = { off, today -> vm.setSoldOut(p, off, today) },
+                    onClick = {
+                        val groups = vm.optionGroupsFor(p)
+                        when {
+                            soldOut.productOff(p.id, name = p.name) -> vm.addToCart(p) // says it is sold out
+                            p.byWeight -> weighing = p
+                            groups.isEmpty() && !p.openPrice -> vm.addToCart(p)
+                            else -> choosing = p to groups
+                        }
+                    },
+                )
             }
         }
     }
@@ -389,8 +425,10 @@ private fun CartPanel(vm: PosViewModel, cart: Cart, onPay: () -> Unit, onPark: (
     var discountDialog by remember { mutableStateOf(false) }
     var quantityOf by remember { mutableStateOf<Int?>(null) }
     var noteOf by remember { mutableStateOf<Int?>(null) }
+    var tablePick by remember { mutableStateOf(false) }
     val settings by vm.settings.collectAsState()
     val order by vm.editingOrder.collectAsState()
+    if (tablePick) MoveToTableDialog(vm, exclude = order?.tableName, onDismiss = { tablePick = false }) { t -> vm.moveCartToTable(t); tablePick = false }
     val pendingTable by vm.pendingTable.collectAsState()
     Column(modifier.fillMaxHeight().padding(14.dp)) {
         if (order == null) pendingTable?.let { t ->
@@ -470,6 +508,7 @@ private fun CartPanel(vm: PosViewModel, cart: Cart, onPay: () -> Unit, onPark: (
             SmallAction(Icons.Rounded.ReceiptLong, tr("Předúčet"), enabled = !cart.isEmpty(), modifier = w) { vm.printPreBill() }
             SmallAction(Icons.Rounded.DeliveryDining, tr("Odložit"), enabled = !cart.isEmpty(), modifier = w, onClick = onPark)
             SmallAction(Icons.Rounded.CallSplit, tr("Rozdělit"), enabled = !cart.isEmpty(), modifier = w, onClick = onSplit)
+            if (settings.tableList.isNotEmpty()) SmallAction(Icons.Rounded.TableRestaurant, tr("Na stůl"), enabled = !cart.isEmpty(), modifier = w) { tablePick = true }
             SmallAction(Icons.Rounded.Percent, tr("Sleva"), enabled = !cart.isEmpty(), modifier = w) { discountDialog = true }
             if (settings.on(AdvFeature.SERVICE_CHARGE)) SmallAction(Icons.Rounded.RoomService, tr("Servis"), enabled = !cart.isEmpty(), modifier = w) { vm.toggleServiceCharge() }
             SmallAction(Icons.Rounded.DeleteOutline, tr("Vymazat"), enabled = !cart.isEmpty() || order != null || pendingTable != null, modifier = w) { vm.clearCart() }
@@ -630,4 +669,82 @@ private fun PricingChips(vm: PosViewModel) {
             )
         }
     }
+}
+
+
+/**
+ * "Na stůl…": pick the table for the order. A table with an open bill shows its total; the items are
+ * then added to that bill.
+ */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+internal fun MoveToTableDialog(vm: PosViewModel, exclude: String?, onDismiss: () -> Unit, onPick: (String) -> Unit) {
+    val settings by vm.settings.collectAsState()
+    val open by vm.openOrders.collectAsState()
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(tr("Přesunout na stůl")) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(tr("Má-li stůl otevřený účet, položky se k němu přidají."), style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    settings.tableList.filter { it != exclude }.forEach { t ->
+                        val bill = open.filter { it.sale.tableName == t }.sumOf { it.sale.total }
+                        Surface(shape = RoundedCornerShape(16.dp), onClick = { onPick(t) },
+                            color = if (bill > 0) FlosColors.Gold.copy(alpha = 0.3f) else MaterialTheme.colorScheme.secondaryContainer) {
+                            Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(t, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                                Text(if (bill > 0) Money.format(bill) else tr("volný"), style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { androidx.compose.material3.TextButton(onClick = onDismiss) { Text(tr("Zrušit")) } },
+    )
+}
+
+
+/**
+ * Adds a product while the split screen is open (e.g. an ice cream for one guest): search or tap it, pick
+ * its options if it has any. It goes on the bill and into this guest's part, and to the kitchen printers.
+ */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun AddToPartDialog(vm: PosViewModel, onDismiss: () -> Unit, onAdd: (() -> Unit) -> Unit) {
+    val products by vm.products.collectAsState()
+    var query by remember { mutableStateOf("") }
+    var options by remember { mutableStateOf<Pair<ProductEntity, List<OptionGroup>>?>(null) }
+    val q = CoreText.stripDiacritics(query.trim()).lowercase()
+    val shown = products.filter { it.active && !it.byWeight && !it.openPrice && (q.isEmpty() || CoreText.stripDiacritics(it.name).lowercase().contains(q)) }.take(60)
+    options?.let { (p, groups) ->
+        ProductPickDialog(p, groups, emptyList(), showNotes = false, onDismiss = { options = null }, soldOut = vm::isExtraSoldOut) { name, price ->
+            options = null
+            onAdd { vm.addForSplit(p, name, price) }
+        }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(tr("Přidat položku")) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(query, { query = it }, singleLine = true, label = { Text(tr("Hledat")) }, modifier = Modifier.fillMaxWidth())
+                androidx.compose.foundation.layout.FlowRow(Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    shown.forEach { p ->
+                        val off = vm.isSoldOut(p)
+                        FilterChip(selected = false, enabled = !off, shape = RoundedCornerShape(50), onClick = {
+                            val groups = vm.optionGroupsFor(p)
+                            if (groups.isNotEmpty()) options = p to groups else onAdd { vm.addForSplit(p, p.name, p.price) }
+                        }, label = { Text(p.name + " · " + Money.format(p.price)) })
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = onDismiss) { Text(tr("Zavřít")) } },
+    )
 }

@@ -44,6 +44,10 @@ fun Application.flosModule(db: Db, openSignup: Boolean = false, webOrigins: List
     install(StatusPages) {
         exception<ApiError> { call, e -> call.respond(e.status, ErrorBody(e.message)) }
         exception<OrdersClosed> { call, e -> call.respondClosed(e) }
+        exception<SoldOutError> { call, e ->
+            call.response.headers.append("Cache-Control", "no-store")
+            call.respond(HttpStatusCode.Conflict, SoldOutBody(e.message ?: "", e.names))
+        }
         exception<SerializationException> { call, e -> call.respond(HttpStatusCode.BadRequest, ErrorBody("Neplatná data: ${e.message}")) }
         exception<io.ktor.server.plugins.BadRequestException> { call, e -> call.respond(HttpStatusCode.BadRequest, ErrorBody("Neplatná data: ${e.cause?.message ?: e.message}")) }
         exception<Throwable> { call, e ->
@@ -56,12 +60,15 @@ fun Application.flosModule(db: Db, openSignup: Boolean = false, webOrigins: List
         get("/health") { call.respondText("ok") }
         /** Public digital menu (QR menu), rendered here from the till's data; ordering from the table. */
         menuRoutes(db)
+        customerAppRoutes(db)
         /** Delivery and pick-up orders from the restaurant's own website. */
         webOrderRoutes(db, webOrigins)
         /** Table reservations from the restaurant's own website. */
         webReservationRoutes(db, webOrigins)
         /** Whether orders are taken now (ordering hours, "stop orders" on the till), for the website. */
         orderStatusRoutes(db, webOrigins)
+        /** What is sold out now ("Vyprodáno"), for the website. */
+        availabilityRoutes(db, webOrigins)
         publicImageRoutes(db)
         appDownloadRoutes(db)
         route("/api/v1") {
@@ -76,6 +83,8 @@ fun Application.flosModule(db: Db, openSignup: Boolean = false, webOrigins: List
             webReservationDeviceRoutes(db)
             webReservationAdminRoutes(db)
             orderControlDeviceRoutes(db)
+            availabilityDeviceRoutes(db)
+            availabilityAdminRoutes(db)
             imageRoutes(db)
             deviceCatalogRoutes(db)
             deviceSettingsRoutes(db)
@@ -84,6 +93,9 @@ fun Application.flosModule(db: Db, openSignup: Boolean = false, webOrigins: List
             tillLiveRoutes(db)
             appReleaseRoutes(db)
             testDataResetRoutes(db)
+            testDataAdminRoutes(db)
+            webCustomerAdminRoutes(db)
+            webCustomerDeviceRoutes(db)
         }
     }
 }
@@ -686,5 +698,9 @@ private fun Connection.deviceConfig(deviceId: Long): DeviceConfig {
     val staff = query("SELECT id, name, role, pin_hash FROM users WHERE org_id = ? AND active ORDER BY name", d.first) {
         StaffDto(it.getLong(1), it.getString(2), it.getString(3), it.getString(4))
     }
-    return DeviceConfig(deviceId, d.third.first, d.third.second, org(d.first), branch, staff)
+    // "Smazat testovací data" in the back office: the till clears itself once when it sees a newer time.
+    val reset = queryOne("SELECT test_reset_at, test_reset_before FROM orgs WHERE id = ?", d.first) {
+        (it.getLong(1).takeUnless { _ -> it.wasNull() }) to it.getObject(2)?.let { v -> (v as Number).toLong() }
+    }
+    return DeviceConfig(deviceId, d.third.first, d.third.second, org(d.first), branch, staff, reset?.first, reset?.second)
 }

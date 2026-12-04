@@ -54,6 +54,29 @@ class TestDataResetTest {
             assertEquals(2, salesCount())
             // Only a paired till may ask.
             assertEquals(403, send("POST", "/device/test-data/reset", "{}", owner).statusCode())
+
+            // The back office clears everything of the company and tells the tills (config) to clear theirs.
+            assertEquals(400, send("POST", "/test-data/reset", "{\"confirm\":\"ano\"}", owner).statusCode())
+            assertEquals(null, a.config().testResetAt)
+            val all = send("POST", "/test-data/reset", "{\"confirm\":\"smazat\"}", owner)
+            assertEquals(200, all.statusCode())
+            assertEquals(0, salesCount())
+            val stamp = a.config().testResetAt
+            assertEquals(true, stamp != null && stamp > 0)
+            assertEquals(stamp, b.config().testResetAt)
+            // A real EET receipt (from 2027) is never wiped.
+            a.uploadSales(listOf(BoSale("2027-000001", EET_LIVE_FROM + 1000, 10000, 10000, "CASH", eetStatus = "CONFIRMED", eetPok = "abc",
+                items = listOf(BoSaleItem(null, "Pizza", 10000, 12, 1.0)))))
+            assertEquals(409, send("POST", "/test-data/reset", "{\"confirm\":\"SMAZAT\"}", owner).statusCode())
+            // Before a time: only older data goes.
+            assertEquals(200, send("POST", "/test-data/reset", "{\"confirm\":\"SMAZAT\",\"before\":${EET_LIVE_FROM}}", owner).statusCode())
+            assertEquals(1, FlosJson.decodeFromString<List<SaleDto>>(send("GET", "/sales?from=2027-01-01", null, owner).body()).size)
+            // Customers from the website: empty list, CSV with the header.
+            assertEquals("[]", send("GET", "/web-customers", null, owner).body())
+            assertEquals(true, send("GET", "/web-customers.csv", null, owner).body().contains("Objednávek"))
+            // Sold out set in the back office reaches the tills.
+            assertEquals(200, send("PUT", "/availability", "{\"extras\":[{\"name\":\"Burrata\"}]}", owner).statusCode())
+            assertEquals("Burrata", a.availability().extras.single().name)
         } finally {
             server.stop(100, 1000)
         }

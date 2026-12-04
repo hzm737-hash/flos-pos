@@ -554,6 +554,8 @@ const TILL_SETTINGS = [
     ['permissions', 'Co role nesmějí', 'a'], ['qrOrderApprove', 'Objednávky ze stolu musí potvrdit obsluha', 'b'],
     ['qrOrderPrint', 'Tisknout objednávky ze stolu do kuchyně', 'b'], ['tableMenuUrl', 'Web s menu pro QR kódy stolů', 't'],
     ['webOrderPrint', 'Objednávky z webu: vytisknout hned po přijetí', 'b'], ['webOrderQr', 'Objednávky z webu: QR platba na objednávce', 'b'],
+    ['webDeliveryArea', 'Objednávky z webu: rozvoz jen do (např. Opava)', 't'], ['webDeliveryFee', 'Objednávky z webu: cena dopravy (Kč)', 'i'],
+    ['webMinOrder', 'Objednávky z webu: nejmenší objednávka na rozvoz (Kč)', 'i'],
     ['webResMaxGuests', 'Rezervace z webu: nejvíc osob', 'i'], ['webResDaysAhead', 'Rezervace z webu: dní dopředu', 'i'],
     ['webResFrom', 'Rezervace z webu: od (HH:mm)', 't'], ['webResTo', 'Rezervace z webu: do (HH:mm)', 't'],
     ['webResNotice', 'Rezervace z webu: nejméně minut předem', 'i'], ['webResClosedDays', 'Rezervace z webu: zavřené dny (1 = po … 7 = ne, např. 1,7)', 't']]],
@@ -795,6 +797,114 @@ pages.updates = async (main) => {
       try { await api('/app-releases/' + id, { method: 'DELETE' }); route(); } catch (e) { toast(t(e.message)); }
     };
   });
+};
+
+// ---------- Sold out ("Vyprodáno"): the same list as on the tills, the website and the QR menu ----------
+pages.soldout = async (main) => {
+  const [so, prods] = await Promise.all([api('/availability'), api('/products')]);
+  const items = so.items || []; const extras = so.extras || [];
+  const endOfToday = () => { const d = new Date(); d.setHours(23, 59, 59, 999); return d.getTime(); };
+  const until = (u) => (u ? t('dnes') : t('do odvolání'));
+  const render = () => {
+    main.innerHTML = `<h1>Vyprodáno</h1><p class="muted">Co je vyprodané, uvidí pokladny do minuty a web s QR menu hned; takové jídlo nebo přísadu nelze objednat. „Dnes“ se samo vrátí o půlnoci.</p>
+      <div class="grid"><div class="card"><h2>Jídla</h2>${items.length ? items.map((x, i) => `<div class="row-line"><span>${esc(x.name)} <span class="badge">${until(x.until)}</span></span><button class="ghost" data-ri="${i}">Zpět v prodeji</button></div>`).join('') : '<p class="muted">Nic.</p>'}
+        <label>Přidat jídlo<select id="so-p"><option value="">—</option>${prods.filter((p) => p.active !== false).map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select></label></div>
+      <div class="card"><h2>Přísady</h2>${extras.length ? extras.map((x, i) => `<div class="row-line"><span>${esc(x.name)} <span class="badge">${until(x.until)}</span></span><button class="ghost" data-re="${i}">Zpět v prodeji</button></div>`).join('') : '<p class="muted">Nic.</p>'}
+        <label>Přidat přísadu (např. Burrata)<input id="so-e"></label></div></div>
+      <div class="actions"><label class="check"><input type="checkbox" id="so-today" checked> Jen dnes</label><button class="primary" id="so-add">Přidat</button><button class="ghost" id="so-clear">Vše zpět v prodeji</button></div>`;
+    main.querySelectorAll('[data-ri]').forEach((b) => (b.onclick = () => { items.splice(Number(b.dataset.ri), 1); save(); }));
+    main.querySelectorAll('[data-re]').forEach((b) => (b.onclick = () => { extras.splice(Number(b.dataset.re), 1); save(); }));
+    $('#so-add').onclick = () => {
+      const u = $('#so-today').checked ? endOfToday() : null;
+      const pid = $('#so-p').value; const p = prods.find((x) => String(x.id) === pid);
+      const num = p ? p.name.match(/^\s*(\d{1,4})\s*[.)]/) : null;
+      if (p && !items.some((x) => x.name === p.name)) items.push({ id: 0, number: num ? Number(num[1]) : null, name: p.name, until: u });
+      const e = $('#so-e').value.trim(); if (e && !extras.some((x) => x.name.toLowerCase() === e.toLowerCase())) extras.push({ name: e, until: u });
+      save();
+    };
+    $('#so-clear').onclick = () => { items.length = 0; extras.length = 0; save(); };
+  };
+  const save = async () => { try { await api('/availability', { method: 'PUT', body: { items, extras } }); toast(t('Uloženo')); render(); } catch (e) { toast(t(e.message)); } };
+  render();
+};
+
+// ---------- Customers from the website (only those who agreed to be remembered) ----------
+pages.webcustomers = async (main) => {
+  let sort = 'orders'; let q = '';
+  const render = async () => {
+    const list = await api('/web-customers?sort=' + sort);
+    const shown = list.filter((c) => !q || (c.name + ' ' + c.phone + ' ' + c.address).toLowerCase().includes(q.toLowerCase()));
+    main.innerHTML = `<h1>Zákazníci z webu</h1><p class="muted">Jen zákazníci, kteří na webu zaškrtli souhlas se zapamatováním a nabídkami. Kdo souhlas odvolá nebo požádá o výmaz, smažte ho tlačítkem Smazat.</p>
+      <div class="toolbar"><input id="wc-q" placeholder="Hledat jméno, telefon, adresu" value="${esc(q)}"><select id="wc-s">
+        <option value="orders" ${sort === 'orders' ? 'selected' : ''}>Nejvíc objednávek</option><option value="total" ${sort === 'total' ? 'selected' : ''}>Nejvíc utratili</option>
+        <option value="last" ${sort === 'last' ? 'selected' : ''}>Poslední objednávka</option><option value="name" ${sort === 'name' ? 'selected' : ''}>Jméno</option></select>
+        <button class="ghost" id="wc-x">Export CSV</button></div>
+      <table><thead><tr><th>Jméno</th><th>Telefon</th><th>Adresa</th><th>Objednávek</th><th>Utraceno</th><th>Poslední</th><th>Oblíbené</th><th></th></tr></thead><tbody>
+      ${shown.map((c) => `<tr><td>${esc(c.name)}</td><td>${esc(c.phone)}</td><td>${esc(c.address)}</td><td>${c.orders}</td><td>${kc(c.total * 100)}</td><td>${dt(c.lastAt)}</td><td>${esc(c.favourites.join(', '))}</td>
+        <td><button class="ghost" data-del="${c.id}">Smazat</button></td></tr>`).join('') || '<tr><td colspan="8" class="muted">Zatím nikdo.</td></tr>'}</tbody></table>`;
+    $('#wc-q').oninput = (e) => { q = e.target.value; const pos = e.target.selectionStart; render().then(() => { $('#wc-q').focus(); $('#wc-q').setSelectionRange(pos, pos); }); };
+    $('#wc-s').onchange = (e) => { sort = e.target.value; render(); };
+    $('#wc-x').onclick = () => download('/web-customers.csv?sort=' + sort, 'zakaznici-z-webu.csv');
+    main.querySelectorAll('[data-del]').forEach((b) => (b.onclick = async () => {
+      if (!confirm(t('Smazat tohoto zákazníka i s historií?'))) return;
+      try { await api('/web-customers/' + b.dataset.del, { method: 'DELETE' }); render(); } catch (e) { toast(t(e.message)); }
+    }));
+  };
+  await render();
+};
+
+// ---------- Staff rota: the same rota as on the tills (synced with "Nastavení z back office") ----------
+pages.rota = async (main) => {
+  const view = await api('/till-settings');
+  const raw = view.company.staffScheduleJson ? view.company.staffScheduleJson.value : '';
+  let rota = { shifts: [] }; try { rota = raw ? JSON.parse(raw) : rota; } catch (e) { /* keep empty */ }
+  rota.shifts = rota.shifts || [];
+  const DAYS = ['Po', 'Út', 'St', 'Čt', 'Pá', 'So', 'Ne'];
+  const iso = (d) => d.toLocaleDateString('sv-SE');
+  let monday = new Date(); monday.setHours(12, 0, 0, 0); monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
+  const render = () => {
+    const days = [...Array(7)].map((_, i) => { const d = new Date(monday); d.setDate(d.getDate() + i); return d; });
+    const people = [...new Set(rota.shifts.map((s) => s.staff))].sort();
+    main.innerHTML = `<h1>Rozpis směn</h1><p class="muted">Stejný rozpis jako na pokladnách (s Nastavení z back office). Čas zadejte jako 10:00-18:00, prázdné = volno.</p>
+      <div class="toolbar"><button class="ghost" id="r-prev">‹</button><b>${days[0].toLocaleDateString(LOCALE)} – ${days[6].toLocaleDateString(LOCALE)}</b><button class="ghost" id="r-next">›</button>
+        <input id="r-new" placeholder="Přidat osobu"><button class="ghost" id="r-add">Přidat</button></div>
+      <table><thead><tr><th></th>${days.map((d, i) => `<th>${t(DAYS[i])} ${d.getDate()}.${d.getMonth() + 1}.</th>`).join('')}</tr></thead><tbody>
+      ${people.map((p) => `<tr><td><b>${esc(p)}</b></td>${days.map((d) => { const s = rota.shifts.find((x) => x.staff === p && x.date === iso(d)); return `<td><input size="11" data-p="${esc(p)}" data-d="${iso(d)}" value="${s ? esc(s.from + '-' + s.to) : ''}"></td>`; }).join('')}</tr>`).join('')}
+      </tbody></table><div class="actions"><button class="primary" id="r-save">Uložit</button></div>`;
+    $('#r-prev').onclick = () => { monday.setDate(monday.getDate() - 7); render(); };
+    $('#r-next').onclick = () => { monday.setDate(monday.getDate() + 7); render(); };
+    $('#r-add').onclick = () => { const n = $('#r-new').value.trim(); if (n) { rota.shifts.push({ date: iso(days[0]), staff: n, from: '10:00', to: '18:00' }); render(); } };
+    $('#r-save').onclick = async () => {
+      main.querySelectorAll('input[data-p]').forEach((el) => {
+        const p = el.dataset.p; const d = el.dataset.d; const m = el.value.trim().match(/^(\d{1,2})[:.](\d{2})\s*[-–]\s*(\d{1,2})[:.](\d{2})$/);
+        rota.shifts = rota.shifts.filter((x) => !(x.staff === p && x.date === d));
+        if (m) rota.shifts.push({ date: d, staff: p, from: m[1].padStart(2, '0') + ':' + m[2], to: m[3].padStart(2, '0') + ':' + m[4] });
+      });
+      rota.updatedAt = Date.now();
+      try { await api('/till-settings', { method: 'PUT', body: { deviceId: null, values: { staffScheduleJson: JSON.stringify(rota) } } }); toast(t('Uloženo. Pokladny si změny stáhnou do minuty.')); } catch (e) { toast(t(e.message)); }
+    };
+  };
+  render();
+};
+
+// ---------- Clear test data before going live (EET from 1 January 2027) ----------
+pages.testdata = async (main) => {
+  main.innerHTML = `<h1>Smazat testovací data</h1><div class="card" style="max-width:640px">
+    <p>Smaže zkušební účtenky, objednávky z webu a ze stolů, rezervace z webu, docházku, směny, platby z banky a přehledy – v back office i na všech spárovaných pokladnách (při jejich příští synchronizaci).</p>
+    <p class="muted">Zůstane: firma, provozovny, pokladny, uživatelé, produkty a menu, nastavení, banka, EET certifikát a nastavení, tiskárny. Účtenky skutečně odeslané do EET (od 1. 1. 2027) smazat nelze.</p>
+    <label>Smazat jen data starší než (nepovinné)<input type="date" id="td-before"></label>
+    <label>Pro potvrzení napište SMAZAT<input id="td-word" autocomplete="off"></label>
+    <div class="actions"><button class="primary danger" id="td-go">Smazat testovací data</button></div><p id="td-res"></p></div>`;
+  $('#td-go').onclick = async () => {
+    const word = $('#td-word').value.trim();
+    if (word.toUpperCase() !== 'SMAZAT') return toast(t('Pro potvrzení napište SMAZAT'));
+    const b = $('#td-before').value; const before = b ? new Date(b + 'T00:00:00').getTime() : null;
+    if (!confirm(t('Opravdu smazat testovací data? Tento krok nejde vrátit.'))) return;
+    try {
+      const r = await api('/test-data/reset', { method: 'POST', body: { confirm: word, before } });
+      $('#td-res').textContent = `${t('Smazáno')}: ${r.sales} ${t('účtenek')}, ${r.webOrders} ${t('z webu')}, ${r.tableOrders} ${t('ze stolů')}. ${t('Pokladny se smažou při příští synchronizaci.')}`;
+    } catch (e) { toast(t(e.message)); }
+  };
 };
 
 start();

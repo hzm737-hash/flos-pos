@@ -61,6 +61,15 @@ data class ReceiptStyle(
     val extraFooter: String = "",
     /** Printed on quotations and pro forma invoices, e.g. payment terms. */
     val documentTerms: String = "",
+    /**
+     * The clearer receipt (Flos 2026-12): item names a bit bigger, "2 ks x 140,00" lines, the total in
+     * double size, a big "KOPIE" on copies and the receipt number, time and till at the bottom.
+     */
+    val modern: Boolean = false,
+    /** Menu numbers left out of printed names ("25. Tutta Fresca" prints "Tutta Fresca"); the data keeps them. */
+    val stripNumbers: Boolean = false,
+    /** The till's name printed at the bottom of a modern receipt ("Pizza Fresca – hlavní"). */
+    val tillName: String = "",
 )
 
 data class Receipt(
@@ -168,22 +177,44 @@ class ReceiptLayout(private val width: Int) {
             business.vatPayer -> "Zjednodušený daňový doklad"
             else -> "Účtenka"
         }
-        add(ReceiptBlock.Line(title + if (r.copy) " – KOPIE" else "", Align.CENTER, bold = true))
+        val modern = business.style.modern
+        if (modern && r.copy) add(ReceiptBlock.Line("KOPIE", Align.CENTER, bold = true, large = true))
+        add(ReceiptBlock.Line(title + if (r.copy && !modern) " – KOPIE" else "", Align.CENTER, bold = true))
         if (!fiscal) add(ReceiptBlock.Line("Není daňový doklad", Align.CENTER))
-        if (fiscal) add(ReceiptBlock.Line(twoCol("Číslo: ${r.number}", r.createdAt.format(dateFmt))))
+        if (fiscal) {
+            val numberText = "Číslo: ${r.number}"
+            val date = r.createdAt.format(dateFmt)
+            // A long receipt number never gets cut: the date goes on its own line when both don't fit.
+            if (numberText.length + 1 + date.length <= width) add(ReceiptBlock.Line(twoCol(numberText, date)))
+            else { add(ReceiptBlock.Line(numberText)); add(ReceiptBlock.Line(date)) }
+        }
         else add(ReceiptBlock.Line(r.createdAt.format(dateFmt), Align.CENTER))
         if (r.cashier.isNotBlank() && business.style.showCashier) add(ReceiptBlock.Line("Obsluha: ${r.cashier}"))
         if (r.note.isNotBlank()) addAll(noteLines(r.note, bold = !fiscal))
         add(ReceiptBlock.Separator)
 
-        for (item in r.cart.items) {
-            wrap(item.name, width).forEach { add(ReceiptBlock.Line(it)) }
-            val qtyText = "  ${Qty.format(item.quantity)} x ${Money.format(item.unitPrice, "")}" +
-                if (business.vatPayer && business.style.showItemVat) "  ${item.vatRate.label}" else ""
-            add(ReceiptBlock.Line(twoCol(qtyText, Money.format(item.gross, ""))))
+        val vatLetters = business.vatPayer && business.style.showItemVat
+        if (modern) add(ReceiptBlock.Line(twoCol("Mn. Položka", "Cena")))
+        for ((i, item) in r.cart.items.withIndex()) {
+            val name = if (business.style.stripNumbers) PrintNames.clean(item.name) else item.name
+            val half = PrintNames.halfHalf(name)
+            if (half != null) {
+                // One pizza = one block: the header with the price, each half and its extras indented.
+                // A gap before it, unless the line before was a half & half pizza too (it already left one).
+                if (i > 0 && PrintNames.halfHalf(r.cart.items[i - 1].name) == null) add(ReceiptBlock.Feed(1))
+                add(ReceiptBlock.Line(twoCol("PIZZA PŮL NA PŮL", if (item.quantity == 1.0) Money.format(item.gross, "") else ""), bold = true, tall = modern))
+                halfLines(half).forEach { add(ReceiptBlock.Line(it, tall = modern)) }
+            } else wrap(name, width).forEach { add(ReceiptBlock.Line(it, bold = modern, tall = modern)) }
+            if (half == null || item.quantity != 1.0) {
+                val qtyText = if (modern) "  ${qtyLabel(item)} x ${Money.format(item.unitPrice, "")}"
+                    else "  ${Qty.format(item.quantity)} x ${Money.format(item.unitPrice, "")}" + if (vatLetters) "  ${item.vatRate.label}" else ""
+                val right = Money.format(item.gross, "") + if (modern && vatLetters) " " + vatLetter(item.vatRate) else ""
+                add(ReceiptBlock.Line(twoCol(qtyText, right)))
+            }
             if (item.discount > 0) {
                 add(ReceiptBlock.Line(twoCol("  Sleva ${item.discountPercent} %", Money.format(-item.discount, ""))))
             }
+            if (half != null && i < r.cart.items.size - 1) add(ReceiptBlock.Feed(1))
         }
         add(ReceiptBlock.Separator)
         if (r.cart.cartDiscount > 0) {
@@ -191,7 +222,11 @@ class ReceiptLayout(private val width: Int) {
             add(ReceiptBlock.Line(twoCol("Sleva ${r.cart.discountPercent} %", Money.format(-r.cart.cartDiscount))))
         }
         val sign = if (r.stornoOf != null) -1 else 1
-        if (business.style.bigTotal) add(ReceiptBlock.Line("CELKEM " + Money.format(sign * r.total), Align.CENTER, bold = true, large = true))
+        if (modern && business.vatPayer) {
+            val base = r.cart.vatBreakdown().sumOf { it.base }
+            add(ReceiptBlock.Line(twoCol("Celkem bez DPH", Money.format(sign * base))))
+        }
+        if (business.style.bigTotal || modern) add(ReceiptBlock.Line("Celkem: " + Money.format(sign * r.total), Align.CENTER, bold = true, large = true))
         else add(ReceiptBlock.Line(twoCol("CELKEM", Money.format(sign * r.total)), bold = true))
         if (r.rounding != 0L) {
             add(ReceiptBlock.Line(twoCol("Zaokrouhlení", Money.format(r.rounding))))
@@ -250,7 +285,8 @@ class ReceiptLayout(private val width: Int) {
             add(ReceiptBlock.Separator)
             add(ReceiptBlock.Line(cols("Sazba", "Základ", "DPH", "Celkem")))
             for (v in r.cart.vatBreakdown()) {
-                add(ReceiptBlock.Line(cols(v.rate.label, Money.format(v.base, ""), Money.format(v.vat, ""), Money.format(v.gross, ""))))
+                val label = if (modern && vatLetters) "${vatLetter(v.rate)} ${v.rate.label}" else v.rate.label
+                add(ReceiptBlock.Line(cols(label, Money.format(v.base, ""), Money.format(v.vat, ""), Money.format(v.gross, ""))))
             }
         }
 
@@ -291,8 +327,30 @@ class ReceiptLayout(private val width: Int) {
         }
         if (business.style.extraFooter.isNotBlank()) wrap(business.style.extraFooter, width).forEach { add(ReceiptBlock.Line(it, Align.CENTER)) }
         if (business.registry.isNotBlank()) wrap(business.registry, width).forEach { add(ReceiptBlock.Line(it, Align.CENTER)) }
+        if (modern) {
+            add(ReceiptBlock.Separator)
+            add(ReceiptBlock.Line("Účtenka č. ${r.number}", Align.CENTER, bold = true))
+            add(ReceiptBlock.Line(r.createdAt.format(dateFmt) + if (business.style.tillName.isNotBlank()) " · " + business.style.tillName else "", Align.CENTER))
+        }
         add(ReceiptBlock.Feed(3))
     }
+
+    /** "2 ks", "0,5 ks", or "0,350 kg" for a line sold by weight ("…/kg" in its name). */
+    private fun qtyLabel(item: CartItem): String =
+        if (PrintNames.byWeight(item.name)) Qty.format(item.quantity) + " kg" else Qty.format(item.quantity) + " ks"
+
+    /** The indented lines of a half & half pizza: each half with its own extras, then extras on the whole pizza. */
+    internal fun halfLines(h: PrintNames.HalfHalf): List<String> = buildList {
+        wrap("½ " + h.first, width - 2).forEach { add("  $it") }
+        h.firstExtras.forEach { e -> wrap("+ $e", width - 4).forEach { add("    $it") } }
+        wrap("½ " + h.second, width - 2).forEach { add("  $it") }
+        h.secondExtras.forEach { e -> wrap("+ $e", width - 4).forEach { add("    $it") } }
+        h.wholeExtras.forEach { e -> wrap("+ $e (celá)", width - 2).forEach { add("  $it") } }
+        if (h.note.isNotBlank()) wrap("Pozn.: " + h.note, width - 2).forEach { add("  $it") }
+    }
+
+    /** A, B, C for the VAT rates on a line, as on the summary at the bottom. */
+    private fun vatLetter(v: VatRate): String = when (v) { VatRate.STANDARD -> "A"; VatRate.REDUCED -> "B"; VatRate.ZERO -> "C" }
 
     /** Left text and right text on one line, padded to the paper width. */
     /**
@@ -307,8 +365,15 @@ class ReceiptLayout(private val width: Int) {
             when {
                 l.startsWith(PHONE) && number.length <= width / 2 ->
                     listOf(ReceiptBlock.Line(PHONE.trim(), bold = bold), ReceiptBlock.Line(number, bold = true, large = true))
-                l.startsWith(PHONE) || BIG_NOTE_LINES.any { l.startsWith(it) } ->
-                    wrap(l, width).map { ReceiptBlock.Line(it, bold = true, tall = true) }
+                l.startsWith(PHONE) -> wrap(l, width).map { ReceiptBlock.Line(it, bold = true, tall = true) }
+                // Name, address and wished time: the label small, the value in double size (wide and
+                // tall, so the letters are not squeezed), wrapped to half the paper width.
+                BIG_NOTE_LINES.any { l.startsWith(it) } -> {
+                    val label = BIG_NOTE_LINES.first { l.startsWith(it) }
+                    val value = l.removePrefix(label).trim()
+                    listOf(ReceiptBlock.Line(label.trim(), bold = bold)) +
+                        wrap(value, width / 2).map { ReceiptBlock.Line(it, bold = true, large = true) }
+                }
                 else -> wrap(l, width).map { ReceiptBlock.Line(it, bold = bold) }
             }
         }
