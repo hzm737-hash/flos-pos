@@ -234,6 +234,8 @@ fun WebOrderingSettings(vm: PosViewModel, s: AppSettings) {
         if (s.menuUrl.isNotBlank()) {
             Text(tr("Adresa menu (pro nastavení webu):"), style = MaterialTheme.typography.labelLarge)
             SelectionContainer { Text(s.menuUrl, style = MaterialTheme.typography.bodySmall) }
+            Text(tr("Aplikace pro zákazníky (menu, objednávky, rezervace; dá se nainstalovat do telefonu):"), style = MaterialTheme.typography.labelLarge)
+            SelectionContainer { Text(s.menuUrl.replace("/menu/", "/app/").trimEnd('/') + "/", style = MaterialTheme.typography.bodySmall) }
         }
         SwitchRow(tr("Vytisknout objednávku hned po přijetí"), tr("Vypnuto: objednávku vytisknete, kdy chcete, v Objednávky → Tisk."), s.webOrderPrint) { v ->
             vm.updateSettings { it.copy(webOrderPrint = v) }

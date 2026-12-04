@@ -16,6 +16,8 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.border
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -53,25 +55,29 @@ import cz.flos.pos.data.ProductEntity
 
 private val palette = TilePalette
 
-/** Grid of icons to choose from; null means "no icon" (or the category icon for a product). */
+/**
+ * Grid of icons to choose from, each in a soft coloured circle (the same look as on the sale screen);
+ * the chosen one gets a ring. null means "no icon" (or the category icon for a product).
+ * [color] is the category or product colour, so the picker shows how it will look.
+ */
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-private fun IconPicker(selected: String?, noneLabel: String, onSelect: (String?) -> Unit) {
+private fun IconPicker(selected: String?, noneLabel: String, color: Color? = null, onSelect: (String?) -> Unit) {
     androidx.compose.foundation.layout.FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         FilterChip(selected = selected == null, onClick = { onSelect(null) }, label = { Text(noneLabel) })
-        ProductIcons.all.forEach { (key, icon) ->
+        ProductIcons.all.forEachIndexed { i, (key, icon) ->
             val on = key == selected
+            val c = color ?: FlosColors.tiles[i % FlosColors.tiles.size]
             Box(
-                Modifier.size(40.dp)
-                    .background(if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant, androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
-                    .clickable { onSelect(key) },
+                Modifier.size(46.dp).clip(CircleShape)
+                    .then(if (on) Modifier.border(3.dp, MaterialTheme.colorScheme.primary, CircleShape) else Modifier)
+                    .clickable { onSelect(key) }
+                    .padding(4.dp),
                 contentAlignment = Alignment.Center,
-            ) {
-                Icon(icon, key, tint = if (on) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant)
-            }
+            ) { IconBadge(icon, c, 38.dp) }
         }
     }
 }
@@ -97,7 +103,7 @@ fun ProductsScreen(vm: PosViewModel) {
                         selected = false,
                         onClick = { editingCategory = c },
                         label = { Text(c.name) },
-                        leadingIcon = { Box(Modifier.size(12.dp).background(Color(c.color), CircleShape)) },
+                        leadingIcon = { ProductIcons.of(c.icon)?.let { IconBadge(it, Color(c.color), 22.dp) } ?: Box(Modifier.size(12.dp).background(Color(c.color), CircleShape)) },
                     )
                 }
                 item {
@@ -219,7 +225,7 @@ private fun ProductDialog(
                     }
                 }
                 Text(tr("Ikona"), style = MaterialTheme.typography.labelLarge)
-                IconPicker(icon, tr("Podle kategorie")) { icon = it }
+                IconPicker(icon, tr("Podle kategorie"), categories.firstOrNull { it.id == category }?.let { Color(it.color) }) { icon = it }
                 Text(tr("Varianty a přídavky"), style = MaterialTheme.typography.labelLarge)
                 OutlinedTextField(
                     options, { options = it }, minLines = 2, modifier = Modifier.fillMaxWidth(),
@@ -280,7 +286,7 @@ private fun CategoryDialog(initial: CategoryEntity, onDismiss: () -> Unit, onSav
                     }
                 }
                 Text(tr("Ikona"), style = MaterialTheme.typography.labelLarge)
-                IconPicker(icon, tr("Bez ikony")) { icon = it }
+                IconPicker(icon, tr("Bez ikony"), Color(color)) { icon = it }
             }
         },
         confirmButton = { Button(enabled = name.isNotBlank(), onClick = { onSave(initial.copy(name = name.trim(), color = color, icon = icon)) }) { Text(tr("Uložit")) } },

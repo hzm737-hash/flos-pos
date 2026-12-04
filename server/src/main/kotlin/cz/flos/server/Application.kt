@@ -60,6 +60,7 @@ fun Application.flosModule(db: Db, openSignup: Boolean = false, webOrigins: List
         get("/health") { call.respondText("ok") }
         /** Public digital menu (QR menu), rendered here from the till's data; ordering from the table. */
         menuRoutes(db)
+        customerAppRoutes(db)
         /** Delivery and pick-up orders from the restaurant's own website. */
         webOrderRoutes(db, webOrigins)
         /** Table reservations from the restaurant's own website. */
