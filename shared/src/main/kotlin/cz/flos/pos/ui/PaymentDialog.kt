@@ -79,7 +79,7 @@ fun PaymentDialog(
     val mixedQr = remember(qrPart, orderNote) { if (restByQr && qrPart > 0) vm.preparePaymentQr(qrPart, orderNote) else null }
     var given by remember { mutableStateOf("") }
     val qr = remember(total, orderNote) { vm.preparePaymentQr(total, orderNote) }
-    LaunchedEffect(Unit) { vm.setForeignTransfer(false) }
+    LaunchedEffect(Unit) { vm.setForeignTransfer(false); vm.setPaidByHand(false) }
     val cashDue = Money.roundToCrowns(total)
     val givenHaler = Money.parse(given)
     val change = givenHaler?.let { it - cashDue }
@@ -89,6 +89,7 @@ fun PaymentDialog(
         title = { Text(title + " " + Money.format(if (method == PaymentMethod.CASH && !mixed) cashDue else total)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                PaymentArrivedBanner(vm)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     shown.forEach { m ->
                         FilterChip(selected = method == m && !mixed, onClick = { method = m; mixed = false },
@@ -254,6 +255,19 @@ fun PaymentDialog(
                 PaymentMethod.QR_TRANSFER, PaymentMethod.BANK_TRANSFER -> s.iban != null
                 else -> true
             }
+            val foreignQr by vm.foreignTransfer.collectAsState()
+            if (method == PaymentMethod.QR_TRANSFER && !foreignQr) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                // The customer shows the paid payment in their bank app: no need to wait for the bank.
+                Button(
+                    enabled = enabled,
+                    onClick = { vm.setPaidByHand(true); onConfirm(method, null) },
+                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = FlosColors.Success),
+                ) { Text(tr("Zaplaceno + tisk")) }
+                androidx.compose.material3.OutlinedButton(
+                    enabled = enabled,
+                    onClick = { vm.setPaidByHand(false); onConfirm(method, null) },
+                ) { Text(tr("Tisk s QR (počkat na banku)")) }
+            } else
             Button(
                 enabled = enabled,
                 onClick = { onConfirm(method, if (method == PaymentMethod.CASH) givenHaler else null) },
@@ -261,7 +275,7 @@ fun PaymentDialog(
             ) { Text(if (method == PaymentMethod.QR_TRANSFER) tr("Vytisknout účtenku s QR") else tr("Dokončit")) }
             }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(tr("Zpět")) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(if (method == PaymentMethod.QR_TRANSFER && !mixed) tr("Zrušit") else tr("Zpět")) } },
     )
 }
 

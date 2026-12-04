@@ -51,6 +51,10 @@ interface BankDao {
     @Query("SELECT * FROM bank_payments WHERE status = 'UNMATCHED' ORDER BY readAt DESC")
     fun unmatched(): Flow<List<BankPaymentEntity>>
 
+    /** Payments read since [from] that no receipt took yet (one may belong to a receipt made after the money came). */
+    @Query("SELECT * FROM bank_payments WHERE status = 'UNMATCHED' AND readAt >= :from ORDER BY readAt")
+    suspend fun unmatchedSince(from: Long): List<BankPaymentEntity>
+
     @Query("SELECT * FROM bank_payments ORDER BY readAt DESC LIMIT :limit")
     fun recent(limit: Int = 100): Flow<List<BankPaymentEntity>>
 

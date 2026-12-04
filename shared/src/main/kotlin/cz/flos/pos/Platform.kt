@@ -68,6 +68,9 @@ interface Platform {
 
     fun stopAlarm() {}
 
+    /** A soft "ding-ding" when a bank payment arrives ([volume] 0–100 %); one [beep] where not supported. */
+    fun playChime(volume: Int) { beep() }
+
     /** Android: the till can keep fetching orders and ringing with the screen off (a foreground service). */
     val canWatchInBackground: Boolean get() = false
 

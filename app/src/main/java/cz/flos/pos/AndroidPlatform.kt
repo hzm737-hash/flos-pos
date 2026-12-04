@@ -82,6 +82,26 @@ class AndroidPlatform(private val context: Context) : Platform {
         }
     }
 
+    /** The payment chime through the notification sound channel, so it follows the device's notification volume. */
+    override fun playChime(volume: Int) {
+        Thread {
+            runCatching {
+                val pcm = cz.flos.core.Chime.pcm(volume)
+                val attrs = android.media.AudioAttributes.Builder()
+                    .setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION_EVENT)
+                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
+                val format = android.media.AudioFormat.Builder().setSampleRate(cz.flos.core.Chime.SAMPLE_RATE)
+                    .setEncoding(android.media.AudioFormat.ENCODING_PCM_16BIT).setChannelMask(android.media.AudioFormat.CHANNEL_OUT_MONO).build()
+                val track = android.media.AudioTrack(attrs, format, pcm.size * 2, android.media.AudioTrack.MODE_STATIC,
+                    android.media.AudioManager.AUDIO_SESSION_ID_GENERATE)
+                track.write(pcm, 0, pcm.size)
+                track.play()
+                Thread.sleep(1_500)
+                track.release()
+            }.onFailure { beep() }
+        }.apply { isDaemon = true; name = "flos-chime"; start() }
+    }
+
     override fun startAlarm(sound: String, volume: Int, onStoppedOutside: () -> Unit) {
         cz.flos.pos.orders.OrderAlarm.onStoppedOutside = onStoppedOutside
         cz.flos.pos.orders.OrderAlarm.start(context, sound, volume)

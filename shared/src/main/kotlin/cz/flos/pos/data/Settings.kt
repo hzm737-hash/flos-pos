@@ -214,6 +214,10 @@ data class AppSettings(
     val orderAlarmVolume: Int = 100,
     /** Android: keep checking for orders and ring also with the screen off (a notification stays shown). */
     val orderBackground: Boolean = false,
+    /** Volume of the payment chime, 10–100 %. */
+    val paymentChimeVolume: Int = 80,
+    /** A soft "ding-ding" and a green banner when the bank confirms a payment. */
+    val paymentChime: Boolean = true,
 ) {
     /** The ordering hours and "stop orders" as the back office keeps them. */
     val orderControl: cz.flos.core.OrderControl get() = cz.flos.core.OrderControl(
@@ -417,6 +421,8 @@ class SettingsStore(private val prefs: KeyValueStore) {
             orderAlarmSound = str("orderAlarmSound", d.orderAlarmSound),
             orderAlarmVolume = int("orderAlarmVolume", d.orderAlarmVolume).coerceIn(10, 100),
             orderBackground = bool("orderBackground", d.orderBackground),
+            paymentChimeVolume = int("paymentChimeVolume", d.paymentChimeVolume),
+            paymentChime = bool("paymentChime", d.paymentChime),
             eurCashRate = str("eurCashRate", d.eurCashRate),
         )
     }
@@ -610,6 +616,8 @@ class SettingsStore(private val prefs: KeyValueStore) {
                 "orderAlarmSound" to s.orderAlarmSound,
                 "orderAlarmVolume" to s.orderAlarmVolume.toString(),
                 "orderBackground" to s.orderBackground.toString(),
+                "paymentChimeVolume" to s.paymentChimeVolume.toString(),
+                "paymentChime" to s.paymentChime.toString(),
                 "eurCashRate" to s.eurCashRate,
             )
 

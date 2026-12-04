@@ -124,6 +124,17 @@ class DesktopPlatform(override val dataDir: File) : Platform {
 
     override fun beep() { runCatching { java.awt.Toolkit.getDefaultToolkit().beep() } }
 
+    override fun playChime(volume: Int) {
+        Thread {
+            runCatching {
+                val format = javax.sound.sampled.AudioFormat(cz.flos.core.Chime.SAMPLE_RATE.toFloat(), 16, 1, true, false)
+                val line = javax.sound.sampled.AudioSystem.getSourceDataLine(format)
+                val bytes = cz.flos.core.Chime.bytes(volume)
+                line.open(format); line.start(); line.write(bytes, 0, bytes.size); line.drain(); line.close()
+            }.onFailure { beep() }
+        }.apply { isDaemon = true; name = "flos-chime"; start() }
+    }
+
     @Volatile private var ringing: Thread? = null
 
     /** Windows: beeps every second until stopped (the sound of the computer's speakers). */

@@ -161,6 +161,8 @@ private fun FlosRoot(vm: PosViewModel) {
         }
         // Orders from the tables and the website: ringing, taken now or not, and "stop orders".
         OrderControlBar(vm)
+        // A bank payment that just arrived: big and green, on every screen.
+        PaymentArrivedBanner(vm)
         Row(Modifier.fillMaxSize()) {
             // Ten screens do not fit the height of a landscape tablet, so the rail scrolls.
             if (wide) NavigationRail(Modifier.verticalScroll(rememberScrollState())) {

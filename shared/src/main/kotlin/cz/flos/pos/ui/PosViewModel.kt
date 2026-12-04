@@ -186,11 +186,22 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
     init {
         viewModelScope.launch { if (catalog.productCount() == 0) seedDemoData() }
 
-        // Checks the bank every minute and syncs with the back office every five minutes (settings every minute) while the till is open.
+        // Asks the bank only while a payment is expected (BankPollPolicy): banks block tokens that are asked all the time.
+        viewModelScope.launch {
+            var lastCheck = 0L
+            while (true) {
+                val src = settings.value.bankSource
+                if (src != BankSource.OFF) {
+                    val now = System.currentTimeMillis()
+                    if (now - lastCheck >= bankInterval(src, now)) { lastCheck = now; checkBank(silent = true) }
+                }
+                delay(5_000)
+            }
+        }
+        // Syncs with the back office every five minutes (settings every minute) while the till is open.
         viewModelScope.launch {
             var minute = 0
             while (true) {
-                if (settings.value.bankSource != BankSource.OFF) checkBank(silent = true)
                 if (settings.value.paired && minute % 5 == 0) syncBackOffice(silent = true)
                 else if (settings.value.paired && settings.value.on(cz.flos.pos.data.AdvFeature.BO_SETTINGS)) runCatching { flos.backOffice.syncSettings() }
                 if (settings.value.paired && settings.value.on(cz.flos.pos.data.AdvFeature.BO_LIVE)) runCatching { flos.backOffice.uploadSnapshot(tillSnapshot()) }
@@ -226,6 +237,10 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
     /** Set by the payment dialog: the next QR payment gets a SEPA QR code in euro. */
     val foreignTransfer: StateFlow<Boolean> = _foreignTransfer.asStateFlow()
     fun setForeignTransfer(on: Boolean) { _foreignTransfer.value = on }
+
+    /** Set by "Zaplaceno + tisk" on the QR screen: the next QR payment is confirmed by hand at once (no wait for the bank). */
+    @Volatile private var paidByHand = false
+    fun setPaidByHand(on: Boolean) { paidByHand = on }
 
     private var cnbRate: Pair<LocalDate, Double>? = null
 
@@ -282,8 +297,23 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
             }
     }
 
+    /** A bank payment that just arrived: the big green banner "Platba přijata" shows it for a few seconds. */
+    data class PaymentArrived(val amount: Long, val number: String, val at: Long = System.currentTimeMillis())
+    private val _paymentArrived = MutableStateFlow<PaymentArrived?>(null)
+    val paymentArrived: StateFlow<PaymentArrived?> = _paymentArrived.asStateFlow()
+    fun dismissPaymentArrived() { _paymentArrived.value = null }
+
+    /** Banner and "ding-ding" for confirmed payments (Nastavení → Platby z banky → Zvuk při platbě). */
+    private fun announcePayments(paid: List<Pair<Long, String>>) {
+        if (paid.isEmpty()) return
+        _paymentArrived.value = PaymentArrived(paid.sumOf { it.first }, paid.joinToString(", ") { it.second })
+        val s = settings.value
+        if (s.paymentChime) platform.playChime(s.paymentChimeVolume)
+    }
+
     private suspend fun report(r: BankCheck, silent: Boolean) {
         r.tips.forEach { (sale, tip) -> recordTipInEet(sale, tip) }
+        announcePayments(r.confirmed.map { (it.total + it.tip) to it.number })
         r.confirmed.forEach { sale ->
             _messages.tryEmit(if (sale.tip > 0) tr("Platba za účtenku %s přišla, spropitné %s", sale.number, Money.format(sale.tip))
                 else tr("Platba za účtenku %s přišla", sale.number))
@@ -737,7 +767,29 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
     private val _displayQr = MutableStateFlow<Any?>(null)
     /** QR code shown to the customer while the payment dialog shows it ([QrPlatba] or [cz.flos.core.EpcQr]). */
     val displayQr: StateFlow<Any?> = _displayQr.asStateFlow()
-    fun showOnDisplay(qr: Any?) { _displayQr.value = qr }
+    fun showOnDisplay(qr: Any?) {
+        if (qr != null && _displayQr.value == null) qrShownSince = System.currentTimeMillis()
+        if (qr == null) qrShownSince = null
+        _displayQr.value = qr
+    }
+
+    /** When a QR code for payment appeared on the screen (null = none shown); the bank is asked faster meanwhile. */
+    @Volatile private var qrShownSince: Long? = null
+
+    /** Milliseconds between bank checks right now: fast only while a payment is expected. */
+    private fun bankInterval(src: BankSource, now: Long): Long {
+        val source = when (src) {
+            BankSource.FIO -> cz.flos.core.bank.BankPollPolicy.Source.FIO
+            BankSource.CSOB -> cz.flos.core.bank.BankPollPolicy.Source.CSOB
+            else -> cz.flos.core.bank.BankPollPolicy.Source.MAIL
+        }
+        val waiting = waitingTransfers.value.maxOfOrNull { it.createdAt }
+        // A delivery / pick-up web order whose ticket carries a QR payment may be paid before the driver is back.
+        val webQr = if (settings.value.webOrderQr) openOrders.value.filter { cz.flos.core.WebOrders.variableSymbol(it.sale.note) != null }
+            .maxOfOrNull { it.sale.openedAt ?: it.sale.createdAt } else null
+        val newest = listOfNotNull(waiting, webQr).maxOrNull()
+        return cz.flos.core.bank.BankPollPolicy.intervalMs(source, now, qrShownSince, newest)
+    }
 
     // ---- Kitchen ----
     /** Marks an open order as ready in the kitchen (or back to preparing). */
@@ -920,6 +972,8 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
     ) {
         val s = settings.value
         val mixed = parts.size > 1
+        val confirmedByHand = paidByHand && !mixed && payment == PaymentMethod.QR_TRANSFER
+        paidByHand = false
         val rate = if (foreign) eurRate() else null
         val now = LocalDateTime.now()
         val millis = nowMillis(now)
@@ -931,7 +985,7 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
         // A mixed payment with a QR part: the QR code is for that part only, and the bank waits for that part.
         val qrPart = if (mixed) parts.filter { it.method == PaymentMethod.QR_TRANSFER }.sumOf { it.amount } else 0L
         val qr = if (mixed) { if (qrPart > 0) qrFor(qrPart, vs, "${s.businessName} uctenka $number") else null }
-            else if (payment == PaymentMethod.QR_TRANSFER && epc == null) qrFor(cart.total, vs, "${s.businessName} uctenka $number") else null
+            else if (payment == PaymentMethod.QR_TRANSFER && epc == null && !confirmedByHand) qrFor(cart.total, vs, "${s.businessName} uctenka $number") else null
         val transfer = if (mixed) qrPart > 0 else payment == PaymentMethod.QR_TRANSFER || payment == PaymentMethod.BANK_TRANSFER
         val received = if (payment == PaymentMethod.CASH && !mixed) Money.roundToCrowns(cart.total) else cart.total
         val sale = (order ?: SaleEntity(number = number, createdAt = millis, total = cart.total, payment = payment.name)).copy(
@@ -939,7 +993,8 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
             cashier = s.cashier, discountPercent = cart.discountPercent,
             variableSymbol = if (transfer) vs else null,
             received = received, status = SaleStatus.PAID.name,
-            bankStatus = if (transfer) TransferStatus.WAITING.name else null,
+            bankStatus = if (confirmedByHand) TransferStatus.CONFIRMED.name else if (transfer) TransferStatus.WAITING.name else null,
+            bankPaid = if (confirmedByHand) cart.total else 0, bankConfirmedAt = if (confirmedByHand) millis else null,
             payCurrency = epc?.let { "EUR" }, payAmount = epc?.amount, eurRate = epc?.let { rate },
             tableName = table, customerId = customer?.id ?: order?.customerId,
             paymentParts = if (mixed) cz.flos.core.PaymentPart.format(parts) else null,
@@ -951,6 +1006,8 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
         // The sale and its EET record are stored before anything is sent or printed.
         val saleId = if (order == null) salesDao.insert(sale, itemsOf(cart)) else { salesDao.replace(sale, itemsOf(cart)); sale.id }
         val record = if (payment.eet && received != 0L) eet.createRecord(saleId, number, millis, received, storno = false) else null
+        // The customer may have paid the QR code on the screen already: that payment is matched now.
+        if (transfer && !confirmedByHand && s.bankSource != BankSource.OFF) viewModelScope.launch { runCatching { flos.bank.rematch() }.onSuccess { report(it, silent = true) } }
 
         _lastPaid.value = LastPaid(System.currentTimeMillis(), received, cashGiven?.let { it - received }?.takeIf { it > 0 })
         val sent = record?.let { sendToEet(it) }
