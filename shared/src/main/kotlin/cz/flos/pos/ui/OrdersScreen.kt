@@ -60,6 +60,8 @@ fun OrdersScreen(vm: PosViewModel, onEdit: () -> Unit) {
     var paying by remember { mutableStateOf<SaleWithItems?>(null) }
     var cancelling by remember { mutableStateOf<SaleWithItems?>(null) }
     var handing by remember { mutableStateOf<SaleWithItems?>(null) }
+    var moving by remember { mutableStateOf<SaleWithItems?>(null) }
+    moving?.let { sw -> MoveToTableDialog(vm, exclude = sw.sale.tableName, onDismiss = { moving = null }) { t -> vm.moveOrderToTable(sw, t); moving = null } }
     val fmt = remember { SimpleDateFormat("d.M. HH:mm", Locale.forLanguageTag("cs-CZ")) }
 
     if (orders.isEmpty()) {
@@ -119,6 +121,8 @@ fun OrdersScreen(vm: PosViewModel, onEdit: () -> Unit) {
                                 TextButton(onClick = { paying = sw }) { Text(tr("Jiná platba…")) }
                                 TextButton(onClick = { vm.editOrder(sw); onEdit() }) { Icon(Icons.Rounded.Edit, null); Text(tr(" Upravit")) }
                                 TextButton(onClick = { vm.reprintOrder(sw) }) { Icon(Icons.Rounded.Print, null); Text(tr(" Tisk")) }
+                                if (vm.settings.collectAsState().value.tableList.isNotEmpty())
+                                    TextButton(onClick = { moving = sw }) { Text(tr("Na stůl…")) }
                                 TextButton(onClick = { cancelling = sw }) { Icon(Icons.Rounded.Block, null); Text(tr(" Nezaplaceno – zrušit")) }
                                 TextButton(onClick = { handing = sw }) { Text(tr("Předat") + if (s.cashier.isNotBlank()) " (${s.cashier})" else "") }
                             }

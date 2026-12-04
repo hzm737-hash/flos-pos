@@ -481,6 +481,17 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
         _cart.update { it.add(p.id, name, price, p.vatRate, q) }
     }
 
+    /** A product added in the split screen: on the bill, and to the kitchen printers when it is a saved order or table. */
+    fun addForSplit(p: ProductEntity, name: String, price: Long) {
+        if (isSoldOut(p)) { _messages.tryEmit(tr("%s je vyprodáno. Podržte dlaždici a vraťte ho do prodeje.", p.name)); return }
+        val (unit, auto) = priced(p, extras = price - p.price)
+        _cart.update { it.add(p.id, name, unit, p.vatRate, 1.0, auto) }
+        val table = currentTable
+        if (_editingOrder.value != null || table != null)
+            printProfiles(orderCart = Cart().add(p.id, name, unit, p.vatRate, 1.0), title = table?.let { tr("Stůl %s", it) } ?: tr("Přidáno"),
+                table = table, waiter = settings.value.cashier)
+    }
+
     /** "Zaplatit hned" in a dialog on the sell screen: the screen opens the payment for the cart. */
     val payRequests = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 1)
 
@@ -920,6 +931,44 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
         if (_pendingTable.value == from) _pendingTable.value = to
         audit(tr("Účet přesunut ze stolu %s na stůl %s", from, to), "")
         _messages.tryEmit(tr("Účet přesunut na stůl %s.", to))
+    }
+
+    /**
+     * "Na stůl…": the cart (a counter order, a takeaway, or an open order being edited) goes onto table
+     * [table]. When the table already has an open bill, the items are added to it (one bill); otherwise
+     * the order becomes that table's bill. Items that were not saved yet go to the kitchen printers.
+     */
+    fun moveCartToTable(table: String) {
+        val cart = _cart.value
+        if (cart.isEmpty() || table.isBlank()) return
+        val source = _editingOrder.value
+        val target = openOrders.value.firstOrNull { it.sale.tableName == table && it.sale.id != source?.id }
+        if (target == null) {
+            if (source != null) _editingOrder.value = source.copy(tableName = table) else _pendingTable.value = table
+            saveOpenOrder(source?.note.orEmpty(), print = false)
+            if (source == null) printProfiles(orderCart = cart, title = tr("Stůl %s", table), table = table, waiter = settings.value.cashier)
+            viewModelScope.launch { audit(tr("Objednávka přesunuta na stůl %s", table), "") }
+            return
+        }
+        clearCart()
+        viewModelScope.launch {
+            val merged = cart.items.fold(target.toCart()) { c, i -> c.copy(items = c.items + i) }
+            val note = listOf(target.sale.note, source?.note).filterNot { it.isNullOrBlank() }.distinct().joinToString(" · ")
+            salesDao.replace(target.sale.copy(total = merged.total, received = merged.total, note = note), itemsOf(merged))
+            if (source != null) salesDao.update(source.copy(status = SaleStatus.VOID.name, createdAt = System.currentTimeMillis(),
+                note = listOf(source.note, tr("Přesunuto na stůl %s", table)).filter { it.isNotBlank() }.joinToString(" · ")))
+            else printProfiles(orderCart = cart, title = tr("Stůl %s", table), table = table, waiter = settings.value.cashier)
+            audit(tr("Objednávka přidána k účtu stolu %s", table), "")
+            _messages.tryEmit(tr("Přidáno k účtu stolu %s.", table))
+        }
+    }
+
+    /** An open order from the list (counter, takeaway) moved onto a table, joined with its bill if it has one. */
+    fun moveOrderToTable(sw: SaleWithItems, table: String) {
+        _cart.value = sw.toCart()
+        _editingOrder.value = sw.sale
+        _pendingTable.value = null
+        moveCartToTable(table)
     }
 
     /** Saves where table [name] sits on the plan; x and y run from 0 to 1. */

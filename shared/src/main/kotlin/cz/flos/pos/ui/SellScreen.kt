@@ -1,5 +1,7 @@
 package cz.flos.pos.ui
 
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -175,7 +177,7 @@ fun SellScreen(vm: PosViewModel) {
         }
     }
     if (splitting) {
-        SplitDialog(cart, onDismiss = { splitting = false }) { selection ->
+        SplitDialog(vm, cart, onDismiss = { splitting = false }) { selection ->
             splitting = false
             partToPay = selection
         }
@@ -193,8 +195,20 @@ fun SellScreen(vm: PosViewModel) {
 
 /** Split bill: choose how many of each line this guest pays; the rest stays open. */
 @Composable
-private fun SplitDialog(cart: Cart, onDismiss: () -> Unit, onPay: (Map<Int, Double>) -> Unit) {
+private fun SplitDialog(vm: PosViewModel, cart: Cart, onDismiss: () -> Unit, onPay: (Map<Int, Double>) -> Unit) {
     var chosen by remember { mutableStateOf(mapOf<Int, Double>()) }
+    // "+ Přidat položku": what is added here goes straight into this guest's part.
+    var adding by remember { mutableStateOf(false) }
+    var before by remember { mutableStateOf<Cart?>(null) }
+    androidx.compose.runtime.LaunchedEffect(cart) {
+        val b = before ?: return@LaunchedEffect
+        before = null
+        cart.items.forEachIndexed { i, item ->
+            val old = b.items.getOrNull(i)?.takeIf { it.productId == item.productId && it.name == item.name }?.quantity ?: 0.0
+            if (item.quantity > old) chosen = chosen + (i to Qty.norm((chosen[i] ?: 0.0) + item.quantity - old))
+        }
+    }
+    if (adding) AddToPartDialog(vm, onDismiss = { adding = false }) { add -> before = cart; add(); adding = false }
     val part = cz.flos.core.Cart(
         cart.items.mapIndexedNotNull { i, item -> (chosen[i] ?: 0.0).takeIf { it >= Qty.MIN }?.let { item.copy(quantity = it) } },
         cart.discountPercent,
@@ -222,6 +236,7 @@ private fun SplitDialog(cart: Cart, onDismiss: () -> Unit, onPay: (Map<Int, Doub
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton(onClick = { chosen = cart.items.indices.associateWith { cart.items[it].quantity } }) { Text(tr("Vybrat vše")) }
                     TextButton(onClick = { chosen = emptyMap() }) { Text(tr("Nic")) }
+                    TextButton(onClick = { adding = true }) { Icon(Icons.Rounded.Add, null); Text(" " + tr("Přidat položku")) }
                 }
             }
         },
@@ -410,8 +425,10 @@ private fun CartPanel(vm: PosViewModel, cart: Cart, onPay: () -> Unit, onPark: (
     var discountDialog by remember { mutableStateOf(false) }
     var quantityOf by remember { mutableStateOf<Int?>(null) }
     var noteOf by remember { mutableStateOf<Int?>(null) }
+    var tablePick by remember { mutableStateOf(false) }
     val settings by vm.settings.collectAsState()
     val order by vm.editingOrder.collectAsState()
+    if (tablePick) MoveToTableDialog(vm, exclude = order?.tableName, onDismiss = { tablePick = false }) { t -> vm.moveCartToTable(t); tablePick = false }
     val pendingTable by vm.pendingTable.collectAsState()
     Column(modifier.fillMaxHeight().padding(14.dp)) {
         if (order == null) pendingTable?.let { t ->
@@ -491,6 +508,7 @@ private fun CartPanel(vm: PosViewModel, cart: Cart, onPay: () -> Unit, onPark: (
             SmallAction(Icons.Rounded.ReceiptLong, tr("Předúčet"), enabled = !cart.isEmpty(), modifier = w) { vm.printPreBill() }
             SmallAction(Icons.Rounded.DeliveryDining, tr("Odložit"), enabled = !cart.isEmpty(), modifier = w, onClick = onPark)
             SmallAction(Icons.Rounded.CallSplit, tr("Rozdělit"), enabled = !cart.isEmpty(), modifier = w, onClick = onSplit)
+            if (settings.tableList.isNotEmpty()) SmallAction(Icons.Rounded.TableRestaurant, tr("Na stůl"), enabled = !cart.isEmpty(), modifier = w) { tablePick = true }
             SmallAction(Icons.Rounded.Percent, tr("Sleva"), enabled = !cart.isEmpty(), modifier = w) { discountDialog = true }
             if (settings.on(AdvFeature.SERVICE_CHARGE)) SmallAction(Icons.Rounded.RoomService, tr("Servis"), enabled = !cart.isEmpty(), modifier = w) { vm.toggleServiceCharge() }
             SmallAction(Icons.Rounded.DeleteOutline, tr("Vymazat"), enabled = !cart.isEmpty() || order != null || pendingTable != null, modifier = w) { vm.clearCart() }
@@ -651,4 +669,82 @@ private fun PricingChips(vm: PosViewModel) {
             )
         }
     }
+}
+
+
+/**
+ * "Na stůl…": pick the table for the order. A table with an open bill shows its total; the items are
+ * then added to that bill.
+ */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+internal fun MoveToTableDialog(vm: PosViewModel, exclude: String?, onDismiss: () -> Unit, onPick: (String) -> Unit) {
+    val settings by vm.settings.collectAsState()
+    val open by vm.openOrders.collectAsState()
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(tr("Přesunout na stůl")) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(tr("Má-li stůl otevřený účet, položky se k němu přidají."), style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    settings.tableList.filter { it != exclude }.forEach { t ->
+                        val bill = open.filter { it.sale.tableName == t }.sumOf { it.sale.total }
+                        Surface(shape = RoundedCornerShape(16.dp), onClick = { onPick(t) },
+                            color = if (bill > 0) FlosColors.Gold.copy(alpha = 0.3f) else MaterialTheme.colorScheme.secondaryContainer) {
+                            Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(t, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                                Text(if (bill > 0) Money.format(bill) else tr("volný"), style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { androidx.compose.material3.TextButton(onClick = onDismiss) { Text(tr("Zrušit")) } },
+    )
+}
+
+
+/**
+ * Adds a product while the split screen is open (e.g. an ice cream for one guest): search or tap it, pick
+ * its options if it has any. It goes on the bill and into this guest's part, and to the kitchen printers.
+ */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun AddToPartDialog(vm: PosViewModel, onDismiss: () -> Unit, onAdd: (() -> Unit) -> Unit) {
+    val products by vm.products.collectAsState()
+    var query by remember { mutableStateOf("") }
+    var options by remember { mutableStateOf<Pair<ProductEntity, List<OptionGroup>>?>(null) }
+    val q = CoreText.stripDiacritics(query.trim()).lowercase()
+    val shown = products.filter { it.active && !it.byWeight && !it.openPrice && (q.isEmpty() || CoreText.stripDiacritics(it.name).lowercase().contains(q)) }.take(60)
+    options?.let { (p, groups) ->
+        ProductPickDialog(p, groups, emptyList(), showNotes = false, onDismiss = { options = null }, soldOut = vm::isExtraSoldOut) { name, price ->
+            options = null
+            onAdd { vm.addForSplit(p, name, price) }
+        }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(tr("Přidat položku")) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(query, { query = it }, singleLine = true, label = { Text(tr("Hledat")) }, modifier = Modifier.fillMaxWidth())
+                androidx.compose.foundation.layout.FlowRow(Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    shown.forEach { p ->
+                        val off = vm.isSoldOut(p)
+                        FilterChip(selected = false, enabled = !off, shape = RoundedCornerShape(50), onClick = {
+                            val groups = vm.optionGroupsFor(p)
+                            if (groups.isNotEmpty()) options = p to groups else onAdd { vm.addForSplit(p, p.name, p.price) }
+                        }, label = { Text(p.name + " · " + Money.format(p.price)) })
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = onDismiss) { Text(tr("Zavřít")) } },
+    )
 }
