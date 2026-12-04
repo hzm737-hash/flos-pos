@@ -48,6 +48,7 @@ import androidx.compose.material.icons.rounded.RoomService
 import cz.flos.core.LineNote
 import cz.flos.pos.data.AdvFeature
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Scale
 import androidx.compose.material.icons.rounded.ShoppingBag
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -105,6 +106,8 @@ fun SellScreen(vm: PosViewModel) {
     var splitting by remember { mutableStateOf(false) }
     var partToPay by remember { mutableStateOf<Map<Int, Double>?>(null) }
     var showCartOnPhone by rememberSaveable { mutableStateOf(false) }
+    // "Zaplatit hned" in the weight dialog: straight to the payment.
+    androidx.compose.runtime.LaunchedEffect(Unit) { vm.payRequests.collect { if (vm.cart.value.items.isNotEmpty()) paying = true } }
 
     if (isWide()) {
         Row(Modifier.fillMaxSize()) {
@@ -245,8 +248,17 @@ private fun ProductGrid(vm: PosViewModel, modifier: Modifier = Modifier) {
     val scope = rememberCoroutineScope()
     var choosing by remember { mutableStateOf<Pair<ProductEntity, List<OptionGroup>>?>(null) }
     val settings by vm.settings.collectAsState()
+    val soldOut by vm.soldOut.collectAsState()
+    // Sold by weight: grams and price per kg (Prodej na váhu).
+    var weighing by remember { mutableStateOf<ProductEntity?>(null) }
+    var weighFree by remember { mutableStateOf(false) }
+    weighing?.let { p -> WeightSaleDialog(vm, p, onDismiss = { weighing = null }) }
+    if (weighFree) WeightSaleDialog(vm, null, onDismiss = { weighFree = false })
+    var halfHalf by remember { mutableStateOf(false) }
+    if (halfHalf) HalfHalfDialog(vm, onDismiss = { halfHalf = false })
     choosing?.let { (p, groups) ->
-        ProductPickDialog(p, groups, LineNote.quickNotes(settings.quickNotes), showNotes = settings.on(AdvFeature.NOTES), onDismiss = { choosing = null }) { name, price ->
+        ProductPickDialog(p, groups, LineNote.quickNotes(settings.quickNotes), showNotes = settings.on(AdvFeature.NOTES), onDismiss = { choosing = null },
+            soldOut = { soldOut.extraOff(it) }) { name, price ->
             if (p.openPrice) vm.addOpenPrice(p, name, price) else vm.addToCart(p, name, price)
             choosing = null
         }
@@ -300,19 +312,20 @@ private fun ProductGrid(vm: PosViewModel, modifier: Modifier = Modifier) {
                 )
             }
             if (settings.on(AdvFeature.OPEN_PRICE)) IconButton(onClick = { manualItem = true }) { Icon(Icons.Rounded.EditNote, tr("Ruční položka")) }
+            // Half & half pizza: one line with both halves and their extras.
+            if (settings.halfHalfButton) {
+                Spacer(Modifier.width(6.dp))
+                FilterChip(selected = false, onClick = { halfHalf = true }, shape = RoundedCornerShape(50),
+                    label = { Text(tr("Půl na půl"), fontWeight = FontWeight.Bold) })
+            }
+            if (settings.weightSaleButton) IconButton(onClick = { weighFree = true }) { Icon(Icons.Rounded.Scale, tr("Prodej na váhu")) }
         }
         PricingChips(vm)
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            item { FilterChip(selected = selected == null, onClick = { selected = null }, label = { Text(tr("Vše")) }, shape = RoundedCornerShape(50)) }
-            items(categories, key = { it.id }) { c ->
-                FilterChip(
-                    selected = selected == c.id, onClick = { selected = c.id }, label = { Text(c.name) }, shape = RoundedCornerShape(50),
-                    leadingIcon = ProductIcons.of(c.icon)?.let { icon -> { Icon(icon, null, Modifier.size(18.dp)) } },
-                )
-            }
+        // Hold a category and drag it left or right to change the order; "Vyprodáno" lists what is switched off.
+        var soldOutList by remember { mutableStateOf(false) }
+        if (soldOutList) SoldOutDialog(vm) { soldOutList = false }
+        CategoryChips(categories, selected, onSelect = { selected = it }, onReorder = { vm.reorderCategories(it) }) {
+            SoldOutButton(vm) { soldOutList = true }
         }
         if (shown.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -328,15 +341,23 @@ private fun ProductGrid(vm: PosViewModel, modifier: Modifier = Modifier) {
         ) {
             items(shown, key = { it.id }) { p ->
                 val category = p.categoryId?.let(byId::get)
-                ProductTile(
+                ProductTileV2(
                     p,
                     color = category?.let { Color(it.color) } ?: MaterialTheme.colorScheme.primary,
-                    iconKey = p.icon ?: category?.icon,
+                    icon = ProductIcons.of(p.icon ?: category?.icon),
                     photo = productPhoto(vm, p.image),
-                ) {
-                    val groups = vm.optionGroupsFor(p)
-                    if (groups.isEmpty() && !p.openPrice) vm.addToCart(p) else choosing = p to groups
-                }
+                    soldOut = soldOut.productOff(p.id),
+                    onSoldOut = { off, today -> vm.setSoldOut(p, off, today) },
+                    onClick = {
+                        val groups = vm.optionGroupsFor(p)
+                        when {
+                            soldOut.productOff(p.id) -> vm.addToCart(p) // says it is sold out
+                            p.byWeight -> weighing = p
+                            groups.isEmpty() && !p.openPrice -> vm.addToCart(p)
+                            else -> choosing = p to groups
+                        }
+                    },
+                )
             }
         }
     }

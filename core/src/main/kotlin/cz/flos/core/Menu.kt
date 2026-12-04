@@ -12,6 +12,8 @@ import kotlinx.serialization.Serializable
     val options: String = "",
     /** Photo in the back office as "<id>-<key>" (shown from /img/...); "" = none. */
     val image: String = "",
+    /** Sold out now ("Vyprodáno"): shown greyed out and cannot be ordered (see [Availability]). */
+    val soldOut: Boolean = false,
 )
 @Serializable data class MenuCategory(val name: String, val items: List<MenuItem>)
 @Serializable data class MenuData(
@@ -28,6 +30,8 @@ import kotlinx.serialization.Serializable
     val webOrdering: Boolean = false,
     /** The restaurant's website may send table reservations under these rules; null = switched off (Pokročilé nastavení → Rezervace z webu). */
     val reservations: ReservationRules? = null,
+    /** Extras sold out now (e.g. "Burrata"), offered greyed out (see [Availability]). */
+    val soldOutExtras: List<String> = emptyList(),
 )
 
 /** The digital menu as one mobile-friendly HTML page (no scripts), for the QR code on the tables. */
@@ -52,7 +56,7 @@ object MenuPage {
         append(".meta{color:var(--muted);font-size:14px;white-space:pre-line}nav{display:flex;gap:8px;overflow-x:auto;padding:16px 0;position:sticky;top:0;background:var(--bg)}")
         append("nav a{flex:none;padding:6px 12px;border:1px solid var(--line);border-radius:999px;color:var(--fg);text-decoration:none;font-size:14px}")
         append("h2{margin:28px 0 8px;font-size:20px}.item{display:flex;gap:12px;padding:10px 0;border-bottom:1px solid var(--line)}")
-        append(".item .n{flex:1}.item .p{font-weight:600;white-space:nowrap}.note{display:block;color:var(--muted);font-size:14px}.ph{flex:none;width:64px;height:64px;border-radius:10px;object-fit:cover}footer{margin-top:32px;color:var(--muted);font-size:13px}")
+        append(".item .n{flex:1}.item .p{font-weight:600;white-space:nowrap}.note{display:block;color:var(--muted);font-size:14px}.ph{flex:none;width:64px;height:64px;border-radius:10px;object-fit:cover}.so{opacity:.5}.so .ph{filter:grayscale(1)}.out{color:#c8423a;font-weight:600}footer{margin-top:32px;color:var(--muted);font-size:13px}")
         if (ordering) append(ORDER_CSS)
         append("</style></head><body><main><h1>").append(esc(m.name)).append("</h1>")
         if (!notice.isNullOrBlank()) append("<div style=\"margin:12px 0;padding:12px 14px;border-radius:12px;background:var(--line);font-weight:600\" id=\"notice\">").append(esc(notice)).append("</div>")
@@ -68,12 +72,13 @@ object MenuPage {
         cats.forEachIndexed { i, c ->
             append("<h2 id=\"c$i\">").append(esc(c.name)).append("</h2>")
             c.items.forEach { it ->
-                append("<div class=\"item\">")
+                append(if (it.soldOut) "<div class=\"item so\">" else "<div class=\"item\">")
                 if (IMAGE_REF.matches(it.image)) append("<img class=\"ph\" alt=\"\" loading=\"lazy\" src=\"/img/").append(it.image).append("\">")
                 append("<span class=\"n\">").append(esc(it.name))
                 if (it.note.isNotBlank()) append("<span class=\"note\">").append(esc(it.note)).append("</span>")
+                if (it.soldOut) append("<span class=\"note out\">Vyprodáno / Sold out</span>")
                 append("</span><span class=\"p\">").append(esc(Money.format(it.price))).append("</span>")
-                if (ordering && it.id > 0) append("<button class=\"add\" type=\"button\" data-id=\"").append(it.id).append("\" aria-label=\"+\">+</button>")
+                if (ordering && it.id > 0 && !it.soldOut) append("<button class=\"add\" type=\"button\" data-id=\"").append(it.id).append("\" aria-label=\"+\">+</button>")
                 append("</div>")
             }
         }
@@ -87,15 +92,19 @@ object MenuPage {
         append("</body></html>")
     }
 
-    @Serializable private data class OChoice(val n: String, val p: Long)
+    @Serializable private data class OChoice(val n: String, val p: Long, val x: Boolean = false)
     @Serializable private data class OGroup(val n: String, val m: Boolean, val c: List<OChoice>)
     @Serializable private data class OItem(val n: String, val p: Long, val g: List<OGroup>)
     @Serializable private data class OData(val table: String, val key: String, val slug: String, val items: Map<String, OItem>)
     private val orderJsonFormat = kotlinx.serialization.json.Json { encodeDefaults = true }
 
     private fun orderJson(m: MenuData, table: String, key: String, slug: String): String {
-        val items = m.categories.flatMap { it.items }.filter { it.id > 0 }.associate { i ->
-            i.id.toString() to OItem(i.name, i.price, ProductOptions.parse(i.options).map { g -> OGroup(g.name, g.multiple, g.choices.map { OChoice(it.name, it.price) }) })
+        // Sold-out extras stay in their place (the order refers to them by index) but cannot be picked.
+        val off = m.soldOutExtras.map(Availability::key).toSet()
+        val items = m.categories.flatMap { it.items }.filter { it.id > 0 && !it.soldOut }.associate { i ->
+            i.id.toString() to OItem(i.name, i.price, ProductOptions.parse(i.options).map { g ->
+                OGroup(g.name, g.multiple, g.choices.map { OChoice(it.name, it.price, Availability.key(it.name) in off) })
+            })
         }
         return orderJsonFormat.encodeToString(OData.serializer(), OData(table, key, slug, items))
     }

@@ -166,6 +166,14 @@ class BackOfficeClient(baseUrl: String, private val token: String? = null, priva
     fun setOrderControl(c: cz.flos.core.OrderControl): cz.flos.core.OrderControl =
         request("PUT", "/device/order-control", json.encodeToString(cz.flos.core.OrderControl.serializer(), c), cz.flos.core.OrderControl.serializer())
 
+    /** What is sold out now ("Vyprodáno"); the back office then turns away orders with it and the website greys it out. */
+    fun setAvailability(s: cz.flos.core.SoldOut) {
+        request("PUT", "/device/availability", json.encodeToString(cz.flos.core.SoldOut.serializer(), s), BoOk.serializer())
+    }
+
+    /** The sold-out list as the back office keeps it (another till may have changed it). */
+    fun availability(): cz.flos.core.SoldOut = request("GET", "/device/availability", null, cz.flos.core.SoldOut.serializer())
+
     /** Tables with an open bill on this till, so their guests may still order after hours. */
     fun sendOpenTables(tables: List<String>) {
         request("PUT", "/device/open-tables", json.encodeToString(cz.flos.core.OpenTables.serializer(), cz.flos.core.OpenTables(tables)), BoOk.serializer())

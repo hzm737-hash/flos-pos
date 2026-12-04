@@ -77,6 +77,8 @@ internal fun Route.webOrderRoutes(db: Db, origins: List<String>) {
             if (row.menu?.ordering != true) throw ApiError(HttpStatusCode.Forbidden, if (en) "Ordering from the table is switched off." else "Objednávky ze stolu jsou vypnuté.")
         } else if (row.menu?.webOrdering != true) throw ApiError(HttpStatusCode.Forbidden, if (en) "Online orders are switched off." else "Objednávky z webu jsou vypnuté.")
         WebOrders.problem(order)?.let { throw ApiError(HttpStatusCode.BadRequest, it) }
+        // A dish or an extra switched off on the till ("Vyprodáno") cannot be ordered.
+        requireAvailable(db.tx { cz.flos.core.Availability.soldOutIn(order, soldOut(row.orgId)) }, en)
         if (atTable && !db.tx { tableKeyValid(call.parameters["slug"].orEmpty(), order.table, order.tableKey) }) {
             throw ApiError(HttpStatusCode.Forbidden, if (en) "Invalid table QR code. Please scan the code on the table again." else "Neplatný QR kód stolu. Naskenujte prosím kód na stole znovu.")
         }

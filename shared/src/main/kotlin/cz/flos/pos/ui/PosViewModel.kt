@@ -51,6 +51,7 @@ import cz.flos.pos.data.TransferStatus
 import cz.flos.pos.bank.BankCheck
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -216,6 +217,8 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
             while (true) {
                 val s = settings.value
                 // From the second round on (the first one runs while the till is still being set up).
+                // What is sold out: sent at once after a tap; here again if that failed, and taken from other tills.
+                if (round > 0 && s.paired) pushSoldOut(pull = round % 6 == 1)
                 if (round > 0 && s.paired && (s.on(cz.flos.pos.data.AdvFeature.QR_ORDERING) || s.on(cz.flos.pos.data.AdvFeature.WEB_ORDERING))) {
                     syncOrderControl(pull = round % 6 == 1)
                     sendOpenTables(force = round % 30 == 1)
@@ -478,6 +481,40 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
         _cart.update { it.add(p.id, name, price, p.vatRate, q) }
     }
 
+    /** "Zaplatit hned" in a dialog on the sell screen: the screen opens the payment for the cart. */
+    val payRequests = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+
+    /**
+     * A line sold by weight: [grams] of a product (or a name typed in) at [perKg] haléře per kilo.
+     * The quantity is in kilos (0,350), the unit price is the price per kilo, so the receipt reads
+     * "0,35 kg x 480,00" and the total is exact to the haléř.
+     */
+    fun addWeighed(p: ProductEntity?, name: String, grams: Int, perKg: Long, vat: VatRate): Boolean {
+        if (grams <= 0 || perKg <= 0 || name.isBlank()) return false
+        if (p == null && !allow(cz.flos.core.Permission.MANUAL_PRICE)) return false
+        if (p != null && isSoldOut(p)) { _messages.tryEmit(tr("%s je vyprodáno. Podržte dlaždici a vraťte ho do prodeje.", p.name)); return false }
+        val kg = cz.flos.core.Qty.norm(grams / 1000.0)
+        val line = name.trim() + " (" + cz.flos.core.Money.format(perKg) + "/kg)"
+        _cart.update { it.add(p?.id ?: MANUAL_ITEM_ID, line, perKg, vat, kg) }
+        return true
+    }
+
+    /**
+     * One half & half pizza as one cart line, priced by the same rule as web orders
+     * ([cz.flos.core.WebOrders.unitPrice]): half of each pizza, an extra on one half at half price.
+     * [extras] are (name, price in haléře, half: 0 whole / 1 first / 2 second).
+     */
+    fun addHalfHalf(a: ProductEntity, b: ProductEntity, extras: List<Triple<String, Long, Int>>, note: String = "") {
+        if (isSoldOut(a) || isSoldOut(b)) { _messages.tryEmit(tr("%s je vyprodáno. Podržte dlaždici a vraťte ho do prodeje.", if (isSoldOut(a)) a.name else b.name)); return }
+        var unit = (priced(a).first + priced(b).first) / 2
+        for ((_, price, half) in extras) unit += if (half != 0) price / 2 else price
+        val line = cz.flos.core.WebOrderLine(0, a.name, half = 0, halfName = b.name, qty = 1, note = note,
+            extras = extras.map { (n, pr, h) -> cz.flos.core.WebExtra(n, pr / 100, h) })
+        val name = cz.flos.core.WebOrders.lineName(line, a.name, b.name)
+        val q = nextQty()
+        _cart.update { it.add(a.id, name, unit, a.vatRate, q) }
+    }
+
     /** Something that is not in the catalogue: name, price and VAT typed in at the till. */
     fun addManualItem(name: String, price: Long, vat: VatRate) {
         if (!allow(cz.flos.core.Permission.MANUAL_PRICE) || price < 0 || name.isBlank()) return
@@ -576,7 +613,65 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
         viewModelScope.launch { _cart.collect { c -> val n = withServiceCharge(c); if (n != c) _cart.value = n } }
     }
 
+    // ---- Sold out ("Vyprodáno"): one tap on the till, at once on the website and the QR menu ----
+    private val soldOutJson = kotlinx.serialization.json.Json { ignoreUnknownKeys = true; encodeDefaults = true }
+
+    /** What is sold out now (dishes and extras); expired "today only" entries are left out. */
+    val soldOut: StateFlow<cz.flos.core.SoldOut> = settings.map { parseSoldOut(it.soldOutJson) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, parseSoldOut(settings.value.soldOutJson))
+
+    private fun parseSoldOut(json: String): cz.flos.core.SoldOut =
+        if (json.isBlank()) cz.flos.core.SoldOut() else runCatching { soldOutJson.decodeFromString(cz.flos.core.SoldOut.serializer(), json) }.getOrDefault(cz.flos.core.SoldOut())
+
+    fun isSoldOut(p: ProductEntity): Boolean = soldOut.value.productOff(p.id)
+    fun isExtraSoldOut(name: String): Boolean = soldOut.value.extraOff(name)
+
+    /** Not sent to the back office yet (no connection at the moment of the tap); tried again every 10 seconds. */
+    @Volatile private var soldOutDirty = false
+
+    /** Switches a product off ([today] = back on sale by itself at midnight) or on again. */
+    fun setSoldOut(p: ProductEntity, off: Boolean, today: Boolean = true) {
+        saveSoldOut(cz.flos.core.Availability.setProduct(soldOut.value, p.id, p.name, off, today))
+        _messages.tryEmit(if (off) tr("%s: vyprodáno", p.name) else tr("%s: zpět v prodeji", p.name))
+    }
+
+    /** Switches an extra (e.g. Burrata) off for all products, or on again. */
+    fun setExtraSoldOut(name: String, off: Boolean, today: Boolean = true) {
+        saveSoldOut(cz.flos.core.Availability.setExtra(soldOut.value, name, off, today))
+        _messages.tryEmit(if (off) tr("%s: vyprodáno", name) else tr("%s: zpět v prodeji", name))
+    }
+
+    /** Everything back on sale. */
+    fun clearSoldOut() = saveSoldOut(cz.flos.core.SoldOut(updatedAt = System.currentTimeMillis()))
+
+    private fun saveSoldOut(next: cz.flos.core.SoldOut) {
+        updateSettings { it.copy(soldOutJson = soldOutJson.encodeToString(cz.flos.core.SoldOut.serializer(), next)) }
+        soldOutDirty = true
+        viewModelScope.launch { pushSoldOut() }
+    }
+
+    /** Sends the list to the back office (web and table orders then follow it), or takes a newer one made on another till. */
+    private suspend fun pushSoldOut(pull: Boolean = false) {
+        val s = settings.value
+        if (!s.paired) return
+        if (soldOutDirty) {
+            val mine = soldOut.value
+            runCatching { withContext(Dispatchers.IO) { boClient(s).setAvailability(mine) } }
+                .onSuccess { if (soldOut.value == mine) soldOutDirty = false }
+        } else if (pull) {
+            val remote = runCatching { withContext(Dispatchers.IO) { boClient(s).availability() } }.getOrNull() ?: return
+            if (!soldOutDirty && remote.updatedAt > soldOut.value.updatedAt)
+                updateSettings { it.copy(soldOutJson = soldOutJson.encodeToString(cz.flos.core.SoldOut.serializer(), remote)) }
+        }
+    }
+
+    /** The extras offered on the till (product options and add-ons), for the "Vyprodáno" list. */
+    fun allExtraNames(): List<String> = products.value.flatMap { optionGroupsFor(it) }
+        .filter { it.multiple }.flatMap { g -> g.choices.map { it.name.trim() } }
+        .filter { it.isNotEmpty() }.distinctBy { cz.flos.core.Availability.key(it) }.sortedBy { cz.flos.core.Availability.key(it) }
+
     fun addToCart(p: ProductEntity) {
+        if (isSoldOut(p)) { _messages.tryEmit(tr("%s je vyprodáno. Podržte dlaždici a vraťte ho do prodeje.", p.name)); return }
         // An open-price product needs its price typed in (tap the tile); never sell it for 0 by accident.
         if (p.openPrice) { _messages.tryEmit(tr("%s: cena se zadává při prodeji, klepněte na produkt.", p.name)); return }
         val q = nextQty()
@@ -586,6 +681,7 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
 
     /** Adds a product with the variants and extras chosen for it ("Pizza (Velká, Sýr)"). */
     fun addToCart(p: ProductEntity, name: String, price: Long) {
+        if (isSoldOut(p)) { _messages.tryEmit(tr("%s je vyprodáno. Podržte dlaždici a vraťte ho do prodeje.", p.name)); return }
         val q = nextQty()
         val (unit, auto) = priced(p, extras = price - p.price)
         _cart.update { it.add(p.id, name, unit, p.vatRate, q, auto) }
@@ -1927,6 +2023,12 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
         catalog.upsertProduct(current.copy(active = false).edited())
     }
     fun saveCategory(c: CategoryEntity) = viewModelScope.launch { if (allow(cz.flos.core.Permission.PRODUCTS)) catalog.upsertCategory(c.edited()) }
+
+    /** The category chips in a new order (dragged on the sale screen); kept and sent to the back office as the sort order. */
+    fun reorderCategories(ordered: List<CategoryEntity>) = viewModelScope.launch {
+        if (!allow(cz.flos.core.Permission.PRODUCTS)) return@launch
+        ordered.forEachIndexed { i, c -> if (c.sortOrder != i) catalog.upsertCategory(c.copy(sortOrder = i).edited()) }
+    }
     fun deleteCategory(c: CategoryEntity) = viewModelScope.launch {
         if (!allow(cz.flos.core.Permission.PRODUCTS)) return@launch
         catalog.clearCategory(c.id)

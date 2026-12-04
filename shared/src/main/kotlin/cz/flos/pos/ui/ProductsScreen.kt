@@ -120,7 +120,7 @@ fun ProductsScreen(vm: PosViewModel) {
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        Text(if (p.openPrice) tr("Cena při prodeji") else Money.format(p.price))
+                        Text(if (p.openPrice) tr("Cena při prodeji") else Money.format(p.price) + if (p.byWeight) "/kg" else "")
                     }
                     HorizontalDivider()
                 }
@@ -167,6 +167,7 @@ private fun ProductDialog(
     var options by remember { mutableStateOf(initial.options.orEmpty()) }
     var prices by remember { mutableStateOf(initial.prices.orEmpty()) }
     var openPrice by remember { mutableStateOf(initial.openPrice) }
+    var byWeight by remember { mutableStateOf(initial.byWeight) }
     val parsed = Money.parse(price)
     // An open-price product may leave the price empty: it is typed in at every sale.
     val valid = name.isNotBlank() && ((parsed != null && parsed >= 0) || (openPrice && price.isBlank()))
@@ -190,6 +191,14 @@ private fun ProductDialog(
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Switch(checked = openPrice, onCheckedChange = { openPrice = it })
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(tr("Prodej na váhu"))
+                        Text(tr("Cena výše je za 1 kg. Při prodeji se zadají gramy."),
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Switch(checked = byWeight, onCheckedChange = { byWeight = it; if (it) openPrice = false })
                 }
                 if (vatPayer) {
                     Text(tr("Sazba DPH"), style = MaterialTheme.typography.labelLarge)
@@ -237,7 +246,7 @@ private fun ProductDialog(
             Button(enabled = valid, onClick = {
                 onSave(initial.copy(name = name.trim(), price = parsed ?: 0, vatPercent = vat, categoryId = category, icon = icon,
                     barcode = barcode.trim().ifEmpty { null }, options = options.trim().ifEmpty { null },
-                    prices = prices.trim().ifEmpty { null }, openPrice = openPrice))
+                    prices = prices.trim().ifEmpty { null }, openPrice = openPrice && !byWeight, byWeight = byWeight))
             }) { Text(tr("Uložit")) }
         },
         dismissButton = {

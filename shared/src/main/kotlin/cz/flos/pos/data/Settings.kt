@@ -214,6 +214,16 @@ data class AppSettings(
     val orderAlarmVolume: Int = 100,
     /** Android: keep checking for orders and ring also with the screen off (a notification stays shown). */
     val orderBackground: Boolean = false,
+    /** Menu numbers left out of names on every print ("25. Tutta Fresca" prints "Tutta Fresca"). */
+    val printStripNumbers: Boolean = true,
+    /** The clearer receipt: bigger item names, "2 ks x" lines, big total, KOPIE banner, number/time/till at the bottom. */
+    val receiptModern: Boolean = true,
+    /** The scale button "Prodej na váhu" on the sale screen. */
+    val weightSaleButton: Boolean = true,
+    /** The "Půl na půl" button on the sale screen (half & half pizza in one line). */
+    val halfHalfButton: Boolean = true,
+    /** What is sold out now ("Vyprodáno"), as cz.flos.core.SoldOut JSON; empty = nothing. */
+    val soldOutJson: String = "",
     /** After the ring is muted, a short soft beep every so many minutes while an order still waits; 0 = never. */
     val orderRemindMinutes: Int = 2,
     /** Print the receipt when the bank confirms a web order paid with the QR code on its ticket (the customer is usually not in the shop). */
@@ -286,7 +296,8 @@ data class AppSettings(
                 web.takeIf { it.isNotBlank() },
             ),
             registry = registry,
-            style = cz.flos.core.ReceiptStyle(receiptShowCashier, receiptItemVat, receiptBigTotal, receiptExtraFooter, documentTerms),
+            style = cz.flos.core.ReceiptStyle(receiptShowCashier, receiptItemVat, receiptBigTotal, receiptExtraFooter, documentTerms,
+                modern = receiptModern, stripNumbers = printStripNumbers, tillName = boDeviceName),
         )
 }
 
@@ -425,6 +436,11 @@ class SettingsStore(private val prefs: KeyValueStore) {
             orderAlarmSound = str("orderAlarmSound", d.orderAlarmSound),
             orderAlarmVolume = int("orderAlarmVolume", d.orderAlarmVolume).coerceIn(10, 100),
             orderBackground = bool("orderBackground", d.orderBackground),
+            printStripNumbers = bool("printStripNumbers", d.printStripNumbers),
+            receiptModern = bool("receiptModern", d.receiptModern),
+            weightSaleButton = bool("weightSaleButton", d.weightSaleButton),
+            halfHalfButton = bool("halfHalfButton", d.halfHalfButton),
+            soldOutJson = str("soldOutJson", d.soldOutJson),
             orderRemindMinutes = int("orderRemindMinutes", d.orderRemindMinutes),
             deliveryPaidPrint = bool("deliveryPaidPrint", d.deliveryPaidPrint),
             paymentChimeVolume = int("paymentChimeVolume", d.paymentChimeVolume),
@@ -622,6 +638,11 @@ class SettingsStore(private val prefs: KeyValueStore) {
                 "orderAlarmSound" to s.orderAlarmSound,
                 "orderAlarmVolume" to s.orderAlarmVolume.toString(),
                 "orderBackground" to s.orderBackground.toString(),
+                "printStripNumbers" to s.printStripNumbers.toString(),
+                "receiptModern" to s.receiptModern.toString(),
+                "weightSaleButton" to s.weightSaleButton.toString(),
+                "halfHalfButton" to s.halfHalfButton.toString(),
+                "soldOutJson" to s.soldOutJson,
                 "orderRemindMinutes" to s.orderRemindMinutes.toString(),
                 "deliveryPaidPrint" to s.deliveryPaidPrint.toString(),
                 "paymentChimeVolume" to s.paymentChimeVolume.toString(),

@@ -44,6 +44,10 @@ fun Application.flosModule(db: Db, openSignup: Boolean = false, webOrigins: List
     install(StatusPages) {
         exception<ApiError> { call, e -> call.respond(e.status, ErrorBody(e.message)) }
         exception<OrdersClosed> { call, e -> call.respondClosed(e) }
+        exception<SoldOutError> { call, e ->
+            call.response.headers.append("Cache-Control", "no-store")
+            call.respond(HttpStatusCode.Conflict, SoldOutBody(e.message ?: "", e.names))
+        }
         exception<SerializationException> { call, e -> call.respond(HttpStatusCode.BadRequest, ErrorBody("Neplatná data: ${e.message}")) }
         exception<io.ktor.server.plugins.BadRequestException> { call, e -> call.respond(HttpStatusCode.BadRequest, ErrorBody("Neplatná data: ${e.cause?.message ?: e.message}")) }
         exception<Throwable> { call, e ->
@@ -62,6 +66,8 @@ fun Application.flosModule(db: Db, openSignup: Boolean = false, webOrigins: List
         webReservationRoutes(db, webOrigins)
         /** Whether orders are taken now (ordering hours, "stop orders" on the till), for the website. */
         orderStatusRoutes(db, webOrigins)
+        /** What is sold out now ("Vyprodáno"), for the website. */
+        availabilityRoutes(db, webOrigins)
         publicImageRoutes(db)
         appDownloadRoutes(db)
         route("/api/v1") {
@@ -76,6 +82,8 @@ fun Application.flosModule(db: Db, openSignup: Boolean = false, webOrigins: List
             webReservationDeviceRoutes(db)
             webReservationAdminRoutes(db)
             orderControlDeviceRoutes(db)
+            availabilityDeviceRoutes(db)
+            availabilityAdminRoutes(db)
             imageRoutes(db)
             deviceCatalogRoutes(db)
             deviceSettingsRoutes(db)

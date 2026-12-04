@@ -58,6 +58,8 @@ data class ProductEntity(
     @ColumnInfo(defaultValue = "0") val updatedAt: Long = 0,
     /** Changed on this till and not yet sent to the back office. */
     @ColumnInfo(defaultValue = "0") val dirty: Boolean = false,
+    /** Sold by weight ("na váhu"): [price] is per kilogram and the till asks for the grams. */
+    @ColumnInfo(defaultValue = "0") val byWeight: Boolean = false,
 ) {
     val vatRate: VatRate get() = VatRate.fromPercent(vatPercent)
 }

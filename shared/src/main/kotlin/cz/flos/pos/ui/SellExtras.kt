@@ -131,6 +131,8 @@ internal fun ProductPickDialog(
     quickNotes: List<String>,
     showNotes: Boolean,
     onDismiss: () -> Unit,
+    /** Extras sold out now ("Vyprodáno"): shown greyed out, cannot be picked. */
+    soldOut: (String) -> Boolean = { false },
     onAdd: (name: String, price: Long) -> Unit,
 ) {
     var chosen by remember { mutableStateOf(ProductOptions.defaults(groups)) }
@@ -163,8 +165,10 @@ internal fun ProductPickDialog(
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         g.choices.forEachIndexed { ci, c ->
                             val selected = ci in chosen[gi].orEmpty()
+                            val off = soldOut(c.name)
                             FilterChip(
                                 selected = selected,
+                                enabled = !off || selected,
                                 onClick = {
                                     val now = chosen[gi].orEmpty()
                                     val next = when {
@@ -174,7 +178,7 @@ internal fun ProductPickDialog(
                                     }
                                     chosen = chosen + (gi to next)
                                 },
-                                label = { Text(c.name + if (c.price != 0L) "  " + (if (c.price > 0) "+" else "") + Money.format(c.price) else "") },
+                                label = { Text(c.name + (if (c.price != 0L) "  " + (if (c.price > 0) "+" else "") + Money.format(c.price) else "") + if (off) " · " + tr("vyprodáno") else "") },
                                 shape = RoundedCornerShape(50),
                             )
                         }

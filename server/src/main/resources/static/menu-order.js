@@ -70,8 +70,12 @@
         box.appendChild(el("div", "g", g.n + (g.m ? " " + T.any : "")));
         return g.c.map(function (c, ci) {
           var lab = el("label"), inp = document.createElement("input");
-          inp.type = g.m ? "checkbox" : "radio"; inp.name = "g" + gi; inp.checked = !g.m && ci === 0;
-          lab.appendChild(inp); lab.appendChild(el("span", null, c.n + (c.p ? "  " + (c.p > 0 ? "+" : "") + money(c.p) : "")));
+          inp.type = g.m ? "checkbox" : "radio"; inp.name = "g" + gi;
+          // A sold-out extra (c.x) is shown greyed out and cannot be picked.
+          var firstFree = g.c.findIndex(function (o) { return !o.x; });
+          inp.checked = !g.m && ci === firstFree; inp.disabled = !!c.x;
+          if (c.x) lab.style.opacity = ".5";
+          lab.appendChild(inp); lab.appendChild(el("span", null, c.n + (c.p ? "  " + (c.p > 0 ? "+" : "") + money(c.p) : "") + (c.x ? " – vyprodáno" : "")));
           box.appendChild(lab); return inp;
         });
       });

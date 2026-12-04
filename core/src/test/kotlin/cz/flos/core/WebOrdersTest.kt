@@ -152,10 +152,11 @@ class WebOrdersTest {
         val lines = ReceiptLayout(32).noteLines(note, bold = true)
         val by = lines.associateBy { it.text }
         assertEquals(false, by.getValue("WEB 7 · Rozvoz").tall || by.getValue("WEB 7 · Rozvoz").large)
-        assertEquals(true, by.getValue("Zákazník: Jan Novák").tall)
+        assertEquals(true, by.getValue("Jan Novák").large)
+        assertEquals(true, by.containsKey("Zákazník:"))
         assertEquals(true, by.getValue("+420 777 123 456").large)
-        assertEquals(true, by.getValue("Adresa: Ostrožná 12").tall)
-        assertEquals(true, by.getValue("Přeje si: 18:30").tall)
+        assertEquals(true, by.getValue("Ostrožná 12").large)
+        assertEquals(true, by.getValue("18:30").large)
         assertEquals(false, by.getValue("Platba: hotově při převzetí").tall)
         // A phone number too long for double size stays on one tall line.
         assertEquals(true, ReceiptLayout(32).noteLines("WEB 1\nTel.: +420 777 123 456 789 00", true).last().tall)
