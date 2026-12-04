@@ -224,6 +224,8 @@ private fun WebOrderRejectDialog(
 /** Settings of web ordering in Pokročilé nastavení: what it needs and the menu to publish. */
 @Composable
 fun WebOrderingSettings(vm: PosViewModel, s: AppSettings) {
+    var customers by remember { mutableStateOf(false) }
+    if (customers) WebCustomersDialog(vm, onDismiss = { customers = false })
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (!s.paired) Text(tr("Pokladna není spárovaná s back office (Nastavení → Back office). Bez toho objednávky nepřijdou."),
             color = MaterialTheme.colorScheme.error)
@@ -237,6 +239,7 @@ fun WebOrderingSettings(vm: PosViewModel, s: AppSettings) {
             Text(tr("Aplikace pro zákazníky (menu, objednávky, rezervace; dá se nainstalovat do telefonu):"), style = MaterialTheme.typography.labelLarge)
             SelectionContainer { Text(s.menuUrl.replace("/menu/", "/app/").trimEnd('/') + "/", style = MaterialTheme.typography.bodySmall) }
         }
+        OutlinedButton(onClick = { customers = true }, enabled = s.paired) { Text(tr("Zákazníci z webu")) }
         SwitchRow(tr("Vytisknout objednávku hned po přijetí"), tr("Vypnuto: objednávku vytisknete, kdy chcete, v Objednávky → Tisk."), s.webOrderPrint) { v ->
             vm.updateSettings { it.copy(webOrderPrint = v) }
         }

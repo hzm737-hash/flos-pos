@@ -62,7 +62,11 @@ internal fun Connection.webCustomers(orgId: Long, sort: String?): List<WebCustom
     }
 }
 
-private fun csvCell(s: String) = "\"" + s.replace("\"", "\"\"") + "\""
+/** A quoted CSV cell; text typed by customers never starts like a spreadsheet formula. */
+private fun csvCell(s: String): String {
+    val safe = if (s.isNotEmpty() && s[0] in "=+-@\t\r") "'" + s else s
+    return "\"" + safe.replace("\"", "\"\"") + "\""
+}
 
 /** Back office: the list, a CSV export, and deleting a customer (right to erasure, or consent withdrawn). */
 internal fun Route.webCustomerAdminRoutes(db: Db) {

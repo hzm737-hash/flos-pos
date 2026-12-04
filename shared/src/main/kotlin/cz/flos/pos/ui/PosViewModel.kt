@@ -2325,6 +2325,15 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
     }
     fun saveCategory(c: CategoryEntity) = viewModelScope.launch { if (allow(cz.flos.core.Permission.PRODUCTS)) catalog.upsertCategory(c.edited()) }
 
+    // ---- Website customers who agreed to offers ----
+    suspend fun webCustomers(sort: String): Result<List<cz.flos.core.backoffice.BoWebCustomer>> =
+        withContext(Dispatchers.IO) { runCatching { boClient().webCustomers(sort) } }
+
+    suspend fun deleteWebCustomer(id: Long): Boolean {
+        if (!allow(cz.flos.core.Permission.SETTINGS)) return false
+        return withContext(Dispatchers.IO) { runCatching { boClient().deleteWebCustomer(id) }.getOrDefault(false) }
+    }
+
     /** The category chips in a new order (dragged on the sale screen); kept and sent to the back office as the sort order. */
     fun reorderCategories(ordered: List<CategoryEntity>) = viewModelScope.launch {
         if (!allow(cz.flos.core.Permission.PRODUCTS)) return@launch

@@ -20,6 +20,11 @@ import javax.crypto.spec.PBEKeySpec
 @Serializable data class BoBranch(val id: Long = 0, val name: String = "", val address: String = "", val eetIdJednotky: Int? = null)
 @Serializable data class BoMenuPublished(val path: String)
 @Serializable data class BoOk(val ok: Boolean = true)
+/** A website customer who agreed to offers ("Zákazníci z webu"); [total] in Kč. */
+@Serializable data class BoWebCustomer(
+    val id: Long, val name: String, val phone: String, val address: String = "", val orders: Int = 0, val total: Long = 0,
+    val firstAt: Long = 0, val lastAt: Long = 0, val favourites: List<String> = emptyList(), val consentAt: Long = 0,
+)
 @Serializable data class BoStaff(val id: Long, val name: String, val role: String = "CASHIER", val pinHash: String? = null)
 @Serializable data class BoConfig(
     val deviceId: Long, val deviceName: String = "", val eetIdPokl: String = "", val org: BoOrg = BoOrg(), val branch: BoBranch = BoBranch(),
@@ -176,6 +181,14 @@ class BackOfficeClient(baseUrl: String, private val token: String? = null, priva
 
     /** The sold-out list as the back office keeps it (another till may have changed it). */
     fun availability(): cz.flos.core.SoldOut = request("GET", "/device/availability", null, cz.flos.core.SoldOut.serializer())
+
+    /** Website customers who agreed to offers, most orders first ([sort]: orders, total, last, name). */
+    fun webCustomers(sort: String = "orders"): List<BoWebCustomer> =
+        request("GET", "/device/web-customers?sort=" + java.net.URLEncoder.encode(sort, "UTF-8"), null,
+            kotlinx.serialization.builtins.ListSerializer(BoWebCustomer.serializer()))
+
+    /** Forgets a website customer (consent withdrawn or asked to be erased). */
+    fun deleteWebCustomer(id: Long): Boolean = request("DELETE", "/device/web-customers/$id", null, BoOk.serializer()).ok
 
     /** Tables with an open bill on this till, so their guests may still order after hours. */
     fun sendOpenTables(tables: List<String>) {
