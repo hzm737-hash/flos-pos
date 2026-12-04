@@ -28,6 +28,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import cz.flos.core.Money
@@ -52,7 +53,10 @@ fun TableOrderDialog(vm: PosViewModel) {
                 if (inbox.size > 1) Text(tr("Čeká dalších objednávek: %d", inbox.size - 1), style = MaterialTheme.typography.labelMedium)
             }
         },
-        confirmButton = { TextButton(onClick = { vm.acceptTableOrder(o) }, enabled = cart.items.isNotEmpty()) { Text(tr("Přijmout")) } },
+        confirmButton = {
+            val autoPrint = vm.settings.collectAsState().value.qrOrderPrint
+            AcceptButtons(tr("Přijmout"), autoPrint, enabled = cart.items.isNotEmpty()) { print -> vm.acceptTableOrder(o, print) }
+        },
         dismissButton = { TextButton(onClick = { vm.rejectTableOrder(o) }) { Text(tr("Odmítnout")) } },
     )
 }
@@ -130,10 +134,10 @@ fun WebOrderDialog(vm: PosViewModel) {
                     FilterChip(selected = custom, onClick = { custom = true }, label = { Text(tr("Jiný čas")) })
                 }
                 if (custom) {
-                    OutlinedTextField(customText, { customText = it.take(5) }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-                        label = { Text(tr("Čas, kdy bude hotovo (např. 19:30 nebo 1930)")) },
-                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
-                        isError = customText.isNotBlank() && customAt == null)
+                    // Turn the wheels (or tap +15 … +60 min); the chosen time is kept as "H:mm".
+                    LaunchedEffect(Unit) { if (customText.isBlank()) customText = roundUp5(java.time.LocalTime.now().plusMinutes(30)).let { "%d:%02d".format(it.hour, it.minute) } }
+                    val picked = cz.flos.core.WebOrders.parseClock(customText) ?: roundUp5(java.time.LocalTime.now().plusMinutes(30))
+                    TimeWheelPicker(picked, onPick = { t -> customText = "%d:%02d".format(t.hour, t.minute) }, modifier = Modifier.fillMaxWidth())
                     if (customText.isNotBlank() && customAt == null) Text(tr("Zadejte čas, který ještě nebyl, např. 19:30."), color = MaterialTheme.colorScheme.error)
                     val t = cz.flos.core.WebOrders.parseClock(customText)
                     if (customAt != null && t != null) Text(
@@ -145,10 +149,6 @@ fun WebOrderDialog(vm: PosViewModel) {
                 if (!atTable) OutlinedTextField(reply, { reply = it.take(cz.flos.core.WebOrders.MAX_REPLY) }, modifier = Modifier.fillMaxWidth(),
                     label = { Text(tr("Zpráva pro zákazníka (nepovinné)")) }, maxLines = 3,
                     placeholder = { Text(tr("Např. Rozvoz bude o 15 minut později, děkujeme za pochopení.")) })
-                if (!atTable) Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = settingsNow.webOrderPrint, onCheckedChange = { v -> vm.updateSettings { it.copy(webOrderPrint = v) } })
-                    Text(tr("Vytisknout objednávku hned"))
-                }
                 if (canWhatsApp) Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(checked = whatsapp, onCheckedChange = { vm.webWhatsApp.value = it })
                     Text(tr("Poslat zákazníkovi potvrzení přes WhatsApp"))
@@ -156,25 +156,28 @@ fun WebOrderDialog(vm: PosViewModel) {
                 if (inbox.size > 1) Text(tr("Čeká dalších objednávek: %d", inbox.size - 1), style = MaterialTheme.typography.labelMedium)
             }
         },
-        confirmButton = { Button(enabled = !custom || customAt != null, onClick = { run {
-            if (custom) {
-                // The typed time, checked again at the moment of the tap.
-                val at = cz.flos.core.WebOrders.readyAtFor(customText, orderDay) ?: return@run
-                vm.acceptWebOrder(w, 0, canWhatsApp && whatsapp, at, reply); return@run
+        confirmButton = {
+            fun accept(print: Boolean) = run {
+                if (custom) {
+                    // The chosen time, checked again at the moment of the tap.
+                    val at = cz.flos.core.WebOrders.readyAtFor(customText, orderDay) ?: return@run
+                    vm.acceptWebOrder(w, 0, canWhatsApp && whatsapp, at, reply, print = print); return@run
+                }
+                if (preAt != null) { vm.acceptWebOrder(w, 0, canWhatsApp && whatsapp, preAt, reply, print = print); return@run }
+                // Minutes counted again from the moment of the tap, so the chosen clock time stays exact.
+                val secs = java.time.Duration.between(java.time.LocalTime.now(), now.plusMinutes(minutes.toLong())).seconds
+                vm.acceptWebOrder(w, ((secs + 59) / 60).toInt().coerceIn(1, 240), canWhatsApp && whatsapp, reply = reply, print = print)
             }
-            if (preAt != null) { vm.acceptWebOrder(w, 0, canWhatsApp && whatsapp, preAt, reply); return@run }
-            // Minutes counted again from the moment of the tap, so the chosen clock time stays exact.
-            val secs = java.time.Duration.between(java.time.LocalTime.now(), now.plusMinutes(minutes.toLong())).seconds
-            vm.acceptWebOrder(w, ((secs + 59) / 60).toInt().coerceIn(1, 240), canWhatsApp && whatsapp, reply = reply)
-        } }) {
             val t = cz.flos.core.WebOrders.parseClock(customText)?.format(java.time.format.DateTimeFormatter.ofPattern("H:mm"))
-            Text(when {
+            val label = when {
                 custom && customAt != null && preDay != null -> tr("Přijmout na %s %s", cz.flos.core.WebOrders.dayText(preDay), t ?: "")
                 custom && customAt != null -> tr("Přijmout na %s", t ?: "")
                 preDay != null && !custom -> tr("Přijmout na %s %s", cz.flos.core.WebOrders.dayText(preDay), o.time)
                 else -> tr("Přijmout")
-            })
-        } },
+            }
+            val autoPrint = if (atTable) settingsNow.qrOrderPrint else settingsNow.webOrderPrint
+            AcceptButtons(label, autoPrint, enabled = !custom || customAt != null, onAccept = ::accept)
+        },
         dismissButton = { TextButton(onClick = { rejecting = true }) { Text(tr("Odmítnout")) } },
     )
 }
@@ -303,9 +306,36 @@ private fun SwitchRow(title: String, hint: String, checked: Boolean, onChange: (
     }
 }
 
-/** While the new order rings: stops the ring and leaves the order waiting. */
+/**
+ * While the new order rings: a big "Ztlumit" that stops the ring and leaves the order waiting, so the
+ * staff can finish what they do in quiet (a soft reminder beep comes later, Nastavení → Objednávky).
+ */
 @Composable
 internal fun SilenceButton(vm: PosViewModel) {
     val ringing by vm.ringing.collectAsState()
-    if (ringing) OutlinedButton(onClick = { vm.stopRinging() }) { Text(tr("Vypnout zvonění")) }
+    if (ringing) Button(
+        onClick = { vm.stopRinging() }, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+        colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.secondary),
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp),
+    ) {
+        androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Rounded.VolumeOff, null)
+        Text("  " + tr("Ztlumit"), style = MaterialTheme.typography.titleMedium)
+    }
+}
+
+/**
+ * Accepting an incoming order. With printing at once switched on (as before): "Přijmout" prints and
+ * "Bez tisku" does not; switched off: "Přijmout" only takes it and "Přijmout a tisknout" prints too.
+ */
+@Composable
+private fun AcceptButtons(label: String, autoPrint: Boolean, enabled: Boolean, onAccept: (Boolean) -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (autoPrint) {
+            TextButton(onClick = { onAccept(false) }, enabled = enabled) { Text(tr("Bez tisku")) }
+            Button(onClick = { onAccept(true) }, enabled = enabled) { Text(label) }
+        } else {
+            OutlinedButton(onClick = { onAccept(false) }, enabled = enabled) { Text(label) }
+            Button(onClick = { onAccept(true) }, enabled = enabled) { Text(tr("%s a tisknout", label)) }
+        }
+    }
 }

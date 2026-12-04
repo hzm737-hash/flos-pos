@@ -34,6 +34,11 @@ data class BankCheck(
     val unmatched: Int,
     /** Tips found in this check: sale → tip amount added. */
     val tips: List<Pair<SaleEntity, Long>>,
+    /**
+     * Open delivery / pick-up orders whose QR payment (VS = WEB number on the ticket) arrived: the till
+     * now closes each with a receipt and EET, with the amount paid.
+     */
+    val paidOrders: List<Pair<cz.flos.pos.data.SaleWithItems, Long>> = emptyList(),
 )
 
 /**
@@ -175,11 +180,22 @@ class BankSync(
         val confirmed = again.confirmed.toMutableList()
         val underpaid = again.underpaid.toMutableList()
         val tips = again.tips.toMutableList()
+        val paidOrders = mutableListOf<Pair<cz.flos.pos.data.SaleWithItems, Long>>()
         for (p in incoming) {
             if (reportedElsewhere(p)) continue
             val id = bank.insert(p.toEntity())
             if (id < 0) continue // read before
             added++
+            // A web order not closed yet, paid with the QR code on its ticket (driver still on the way).
+            val vs = PaymentMatcher.variableSymbolOf(p)
+            val order = vs?.let { v -> sales.openOrderList().firstOrNull { o ->
+                cz.flos.core.WebOrders.variableSymbol(o.sale.note)?.let(PaymentMatcher::normalizeVs) == v && p.currency.equals("CZK", true) && p.amount >= o.sale.total
+            } }
+            if (order != null) {
+                bank.update(p.toEntity().copy(id = id, saleId = order.sale.id, status = BankPaymentStatus.MATCHED.name))
+                paidOrders += order to p.amount
+                continue
+            }
             val waiting = bank.waitingSales()
             when (val r = PaymentMatcher.match(p, waiting.map { it.expected() })) {
                 MatchResult.NoMatch -> unmatched++
@@ -192,7 +208,7 @@ class BankSync(
                 }
             }
         }
-        return BankCheck(added, confirmed, underpaid, unmatched, tips)
+        return BankCheck(added, confirmed, underpaid, unmatched, tips, paidOrders)
     }
 
     /**

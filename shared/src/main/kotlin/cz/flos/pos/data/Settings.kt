@@ -214,6 +214,10 @@ data class AppSettings(
     val orderAlarmVolume: Int = 100,
     /** Android: keep checking for orders and ring also with the screen off (a notification stays shown). */
     val orderBackground: Boolean = false,
+    /** After the ring is muted, a short soft beep every so many minutes while an order still waits; 0 = never. */
+    val orderRemindMinutes: Int = 2,
+    /** Print the receipt when the bank confirms a web order paid with the QR code on its ticket (the customer is usually not in the shop). */
+    val deliveryPaidPrint: Boolean = false,
     /** Volume of the payment chime, 10–100 %. */
     val paymentChimeVolume: Int = 80,
     /** A soft "ding-ding" and a green banner when the bank confirms a payment. */
@@ -421,6 +425,8 @@ class SettingsStore(private val prefs: KeyValueStore) {
             orderAlarmSound = str("orderAlarmSound", d.orderAlarmSound),
             orderAlarmVolume = int("orderAlarmVolume", d.orderAlarmVolume).coerceIn(10, 100),
             orderBackground = bool("orderBackground", d.orderBackground),
+            orderRemindMinutes = int("orderRemindMinutes", d.orderRemindMinutes),
+            deliveryPaidPrint = bool("deliveryPaidPrint", d.deliveryPaidPrint),
             paymentChimeVolume = int("paymentChimeVolume", d.paymentChimeVolume),
             paymentChime = bool("paymentChime", d.paymentChime),
             eurCashRate = str("eurCashRate", d.eurCashRate),
@@ -616,6 +622,8 @@ class SettingsStore(private val prefs: KeyValueStore) {
                 "orderAlarmSound" to s.orderAlarmSound,
                 "orderAlarmVolume" to s.orderAlarmVolume.toString(),
                 "orderBackground" to s.orderBackground.toString(),
+                "orderRemindMinutes" to s.orderRemindMinutes.toString(),
+                "deliveryPaidPrint" to s.deliveryPaidPrint.toString(),
                 "paymentChimeVolume" to s.paymentChimeVolume.toString(),
                 "paymentChime" to s.paymentChime.toString(),
                 "eurCashRate" to s.eurCashRate,

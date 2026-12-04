@@ -313,7 +313,12 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
 
     private suspend fun report(r: BankCheck, silent: Boolean) {
         r.tips.forEach { (sale, tip) -> recordTipInEet(sale, tip) }
-        announcePayments(r.confirmed.map { (it.total + it.tip) to it.number })
+        // Web orders paid with the QR code on the ticket: closed now with a receipt and EET (Rozvoz – čeká na platbu).
+        r.paidOrders.forEach { (sw, amount) ->
+            pay(sw.sale, sw.toCart(), PaymentMethod.QR_TRANSFER, null, bankConfirmed = amount, print = settings.value.deliveryPaidPrint)
+            _messages.tryEmit(tr("Objednávka č. %d zaplacena QR platbou, účtenka vystavena", sw.sale.orderNumber ?: 0))
+        }
+        announcePayments(r.confirmed.map { (it.total + it.tip) to it.number } + r.paidOrders.map { it.second to tr("objednávka č. %d", it.first.sale.orderNumber ?: 0) })
         r.confirmed.forEach { sale ->
             _messages.tryEmit(if (sale.tip > 0) tr("Platba za účtenku %s přišla, spropitné %s", sale.number, Money.format(sale.tip))
                 else tr("Platba za účtenku %s přišla", sale.number))
@@ -969,10 +974,13 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
         customer: cz.flos.pos.data.CustomerEntity? = null,
         parts: List<cz.flos.core.PaymentPart> = emptyList(),
         service: String? = order?.serviceType,
+        /** The bank already confirmed this amount (a web order paid with the QR code on its ticket). */
+        bankConfirmed: Long? = null,
+        print: Boolean? = null,
     ) {
         val s = settings.value
         val mixed = parts.size > 1
-        val confirmedByHand = paidByHand && !mixed && payment == PaymentMethod.QR_TRANSFER
+        val confirmedByHand = bankConfirmed != null || (paidByHand && !mixed && payment == PaymentMethod.QR_TRANSFER)
         paidByHand = false
         val rate = if (foreign) eurRate() else null
         val now = LocalDateTime.now()
@@ -994,7 +1002,8 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
             variableSymbol = if (transfer) vs else null,
             received = received, status = SaleStatus.PAID.name,
             bankStatus = if (confirmedByHand) TransferStatus.CONFIRMED.name else if (transfer) TransferStatus.WAITING.name else null,
-            bankPaid = if (confirmedByHand) cart.total else 0, bankConfirmedAt = if (confirmedByHand) millis else null,
+            bankPaid = if (confirmedByHand) bankConfirmed ?: cart.total else 0, bankConfirmedAt = if (confirmedByHand) millis else null,
+            tip = if (bankConfirmed != null) (bankConfirmed - cart.total).coerceAtLeast(0) else order?.tip ?: 0,
             payCurrency = epc?.let { "EUR" }, payAmount = epc?.amount, eurRate = epc?.let { rate },
             tableName = table, customerId = customer?.id ?: order?.customerId,
             paymentParts = if (mixed) cz.flos.core.PaymentPart.format(parts) else null,
@@ -1023,7 +1032,8 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
         val receipt = Receipt(number, now, s.cashier, cart, payment, cashGiven, qr, eet = sent?.let(::eetInfo), note = note,
             epc = epc, eurRate = epc?.let { rate }, parts = if (mixed) parts else emptyList())
         val drawer = s.openDrawer && (payment == PaymentMethod.CASH || sale.cashPart > 0)
-        if (s.autoPrint) printBlocks(ReceiptLayout(s.paperWidth.chars).layout(s.business, receipt), tr("Účtenka %s vytištěna", number), drawer)
+        if (bankConfirmed != null && sale.tip > 0) recordTipInEet(sale.copy(id = saleId), sale.tip)
+        if (print ?: s.autoPrint) printBlocks(ReceiptLayout(s.paperWidth.chars).layout(s.business, receipt), tr("Účtenka %s vytištěna", number), drawer)
         else {
             if (drawer) openDrawer()
             _messages.tryEmit(tr("Účtenka %s uložena", number))
@@ -1109,6 +1119,23 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
     fun stopRinging() {
         _ringing.value = false
         platform.stopAlarm()
+        remindLater()
+    }
+
+    private var reminder: kotlinx.coroutines.Job? = null
+
+    /** Muted ("Ztlumit"), but the order still waits: a short soft beep now and then, until someone takes it. */
+    private fun remindLater() {
+        reminder?.cancel()
+        val minutes = settings.value.orderRemindMinutes
+        if (minutes <= 0) return
+        reminder = viewModelScope.launch {
+            while (true) {
+                delay(minutes * 60_000L)
+                if (_qrInbox.value.isEmpty() && _webInbox.value.isEmpty()) break
+                if (!_ringing.value) platform.beep()
+            }
+        }
     }
 
     fun testRing() = settings.value.let { platform.testAlarm(it.orderAlarmSound, it.orderAlarmVolume) }
@@ -1206,7 +1233,7 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
      * Takes an order from a table: tells the back office first (so no other till takes it too), then adds
      * the dishes to the table's open bill, or opens a new bill, and prints a ticket for the kitchen.
      */
-    fun acceptTableOrder(o: cz.flos.core.TableOrder) = viewModelScope.launch {
+    fun acceptTableOrder(o: cz.flos.core.TableOrder, print: Boolean? = null) = viewModelScope.launch {
         if (!qrTaking.add(o.id)) return@launch // a second tap while the first one is still running
         qrMutex.lock()
         try {
@@ -1251,7 +1278,7 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
             }
             _messages.tryEmit(tr("Objednávka ze stolu %s přijata", o.table) +
                 (if (missing.isNotEmpty()) " " + tr("(vynecháno: %s)", missing.joinToString(", ")) else ""))
-            if (settings.value.qrOrderPrint) printOrder(sale.copy(note = note), lines)
+            if (print ?: settings.value.qrOrderPrint) printOrder(sale.copy(note = note), lines)
         } finally { qrMutex.unlock(); qrTaking.remove(o.id) }
     }
 
@@ -1333,9 +1360,9 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
     /** Whether accepting a web order also opens WhatsApp with the confirmation for the customer (kept while the app runs). */
     val webWhatsApp = MutableStateFlow(true)
 
-    fun acceptWebOrder(w: cz.flos.core.WebOrderInbox, readyMinutes: Int, whatsapp: Boolean = false, readyAt: Long? = null, reply: String = "") = viewModelScope.launch {
+    fun acceptWebOrder(w: cz.flos.core.WebOrderInbox, readyMinutes: Int, whatsapp: Boolean = false, readyAt: Long? = null, reply: String = "", print: Boolean? = null) = viewModelScope.launch {
         if (!webTaking.add(w.id)) return@launch
-        if (w.order.type == cz.flos.core.WebOrders.TABLE) { try { acceptWebTableOrder(w, readyMinutes) } finally { webTaking.remove(w.id) }; return@launch }
+        if (w.order.type == cz.flos.core.WebOrders.TABLE) { try { acceptWebTableOrder(w, readyMinutes, print) } finally { webTaking.remove(w.id) }; return@launch }
         try {
             val (lines, unmatched) = webOrderCart(w)
             val message = cz.flos.core.WebOrders.cleanReply(reply)
@@ -1373,7 +1400,7 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
                 (if (unmatched.isNotEmpty()) " " + tr("(cena z webu: %s)", unmatched.joinToString(", ")) else ""))
             // The ticket carries the name, phone and address for the kitchen and the driver; it can be
             // printed later from Objednávky when printing at once is switched off.
-            if (settings.value.webOrderPrint) printOrder(sale, lines)
+            if (print ?: settings.value.webOrderPrint) printOrder(sale, lines)
         } finally { webTaking.remove(w.id) }
     }
 
@@ -1382,7 +1409,7 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
      * dishes to the table's open bill (or opens one), like an order from the Flos QR menu, and prints the
      * kitchen ticket when that is switched on.
      */
-    private suspend fun acceptWebTableOrder(w: cz.flos.core.WebOrderInbox, readyMinutes: Int) = qrMutex.withLock {
+    private suspend fun acceptWebTableOrder(w: cz.flos.core.WebOrderInbox, readyMinutes: Int, print: Boolean? = null) = qrMutex.withLock {
         val o = w.order
         val table = o.table
         val existing = openOrders.value.firstOrNull { it.sale.tableName == table }
@@ -1419,7 +1446,7 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
         }
         _messages.tryEmit(tr("Objednávka ze stolu %s přijata", table) +
             (if (unmatched.isNotEmpty()) " " + tr("(cena z webu: %s)", unmatched.joinToString(", ")) else ""))
-        if (settings.value.qrOrderPrint) printOrder(sale.copy(note = "WEB ${w.id} · " + tr("Stůl %s", table) + (if (o.note.isNotBlank()) "\n" + o.note.trim() else "")), lines)
+        if (print ?: settings.value.qrOrderPrint) printOrder(sale.copy(note = "WEB ${w.id} · " + tr("Stůl %s", table) + (if (o.note.isNotBlank()) "\n" + o.note.trim() else "")), lines)
     }
 
     /** Declines a web order; the customer's page asks them to call. */

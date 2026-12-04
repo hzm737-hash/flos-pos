@@ -72,7 +72,7 @@ fun OrderControlBar(vm: PosViewModel) {
             verticalAlignment = Alignment.CenterVertically) {
             Text(tr("Nová objednávka!"), color = MaterialTheme.colorScheme.onError, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
             Button(onClick = { vm.stopRinging() }, colors = ButtonDefaults.buttonColors(
-                containerColor = MaterialTheme.colorScheme.onError, contentColor = MaterialTheme.colorScheme.error)) { Text(tr("Vypnout zvonění")) }
+                containerColor = MaterialTheme.colorScheme.onError, contentColor = MaterialTheme.colorScheme.error)) { Text(tr("Ztlumit")) }
         }
     }
     if (!s.paired || (!qrOn && !webOn)) return
@@ -200,7 +200,7 @@ fun OrderAlarmSettings(vm: PosViewModel, s: AppSettings) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.weight(1f)) {
                 Text(tr("Hlasité zvonění, dokud ho někdo nevypne"))
-                Text(tr("Zvoní, dokud obsluha objednávku nepřijme nebo neodmítne, nebo nestiskne „Vypnout zvonění“. Vypnuto: jedno krátké pípnutí."),
+                Text(tr("Zvoní, dokud obsluha objednávku nepřijme nebo neodmítne, nebo nestiskne „Ztlumit“. Vypnuto: jedno krátké pípnutí."),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Switch(checked = s.orderAlarm, onCheckedChange = { v -> vm.updateSettings { it.copy(orderAlarm = v) }; if (v) askNotify() })
@@ -218,6 +218,13 @@ fun OrderAlarmSettings(vm: PosViewModel, s: AppSettings) {
         Text(tr("Hlasitost nastavená tady platí pro zvonění Flos bez ohledu na hlasitost telefonu. Zvoní i v tichém režimu a obvykle i v režimu Nerušit (budíky jsou povolené)."),
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         OutlinedButton(onClick = { vm.testRing() }) { Text(tr("Vyzkoušet zvuk")) }
+        // After "Ztlumit": a short soft beep while the order still waits.
+        Text(tr("Připomenout ztlumenou objednávku"), style = MaterialTheme.typography.labelLarge)
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+            listOf(0 to tr("Nikdy"), 1 to tr("po 1 min"), 2 to tr("po 2 min"), 5 to tr("po 5 min")).forEach { (m, label) ->
+                FilterChip(selected = s.orderRemindMinutes == m, onClick = { vm.updateSettings { it.copy(orderRemindMinutes = m) } }, label = { Text(label) })
+            }
+        }
         }
         if (s.orderAlarm && platform.canWatchInBackground) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
