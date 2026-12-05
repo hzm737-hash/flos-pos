@@ -4,11 +4,18 @@ import cz.flos.core.AppData
 import cz.flos.core.MenuCategory
 import cz.flos.core.MenuData
 import cz.flos.core.MenuItem
+import cz.flos.core.WebCustomer
+import cz.flos.core.WebOrder
+import cz.flos.core.WebOrderAccepted
+import cz.flos.core.WebOrderLine
+import cz.flos.core.WebOrderStatus
+import cz.flos.core.WebOrders
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.request.bearerAuth
 import io.ktor.client.request.get
+import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.put
 import io.ktor.client.request.setBody
@@ -26,7 +33,7 @@ class CustomerAppTest {
     @Test fun appPageManifestWorkerAndMenu() = testApplication {
         GuestThrottle.clear()
         val db = Db.inMemory().also { it.migrate() }
-        application { flosModule(db, openSignup = true) }
+        application { flosModule(db, openSignup = true, customerApp = true) }
         val client = createClient { install(ContentNegotiation) { json(FlosJson) }; followRedirects = false }
         suspend fun HttpClient.json(path: String, body: Any, token: String? = null) = post(path) {
             contentType(ContentType.Application.Json); token?.let { bearerAuth(it) }; setBody(body)
@@ -77,5 +84,62 @@ class CustomerAppTest {
 
         assertEquals(HttpStatusCode.NotFound, client.get("/app/nothere/").status)
         assertEquals(HttpStatusCode.NotFound, client.get("/app/BAD%20slug/data").status)
+    }
+
+    /** Off (the default): the app sends people to the website, phones get a clean-up worker, the website API stays. */
+    @Test fun switchedOffSendsToWebsiteAndKeepsTheApi() = testApplication {
+        GuestThrottle.clear()
+        val site = "https://pizzafresca.cz"
+        val db = Db.inMemory().also { it.migrate() }
+        application { flosModule(db, openSignup = true, webOrigins = listOf(site)) }
+        val client = createClient { install(ContentNegotiation) { json(FlosJson) }; followRedirects = false }
+        suspend fun HttpClient.json(path: String, body: Any, token: String? = null) = post(path) {
+            contentType(ContentType.Application.Json); token?.let { bearerAuth(it) }; setBody(body)
+        }
+        val token = client.json("/api/v1/auth/register", RegisterRequest("Pizza Fresca", "Hazem", "off@flos.cz", "tajneheslo1")).body<TokenResponse>().token
+        val branch = client.get("/api/v1/branches") { bearerAuth(token) }.body<List<BranchDto>>().single()
+        val device = client.json("/api/v1/devices", DeviceDto(branchId = branch.id, name = "P1"), token).body<DeviceDto>()
+        val dt = client.json("/api/v1/device/pair", PairRequest(device.pairingCode!!)).body<PairResponse>().token
+        val menu = MenuData("Pizza Fresca", categories = listOf(MenuCategory("Pizza", listOf(MenuItem("Diavola", 22000, id = 3)))), webOrdering = true)
+        val slug = client.put("/api/v1/device/menu") { bearerAuth(dt); contentType(ContentType.Application.Json); setBody(menu) }
+            .body<MenuPublished>().path.removePrefix("/menu/")
+
+        for (path in listOf("/app/$slug", "/app/$slug/", "/app/nothere/")) {
+            val r = client.get(path)
+            assertEquals(path, HttpStatusCode.Found, r.status)
+            assertEquals(path, site, r.headers["Location"])
+        }
+        for (path in listOf("/app/$slug/data", "/app/$slug/manifest.webmanifest", "/customer-app.js", "/customer-app.css")) {
+            assertEquals(path, HttpStatusCode.NotFound, client.get(path).status)
+        }
+        val sw = client.get("/app/$slug/sw.js")
+        assertEquals(HttpStatusCode.OK, sw.status)
+        assertTrue(sw.bodyAsText().contains("registration.unregister()"))
+        // The back office and the table QR menu are still served.
+        assertEquals(HttpStatusCode.OK, client.get("/").status)
+        assertEquals(HttpStatusCode.OK, client.get("/app.js").status)
+        assertEquals(HttpStatusCode.OK, client.get("/menu/$slug").status)
+
+        // What the website uses keeps working.
+        assertEquals(HttpStatusCode.OK, client.get("/menu/$slug/availability").status)
+        assertEquals(HttpStatusCode.OK, client.get("/menu/$slug/order-status").status)
+        val order = WebOrder(WebOrders.PICKUP, listOf(WebOrderLine(3, "Diavola", qty = 1, unitPrice = 220)),
+            WebCustomer("Jan Novák", "777 123 456"), time = "19:30", total = 220, agreedTerms = true)
+        val sent = client.post("/menu/$slug/web-order") {
+            contentType(ContentType.Application.Json); header("Origin", site); setBody(order)
+        }
+        assertEquals(sent.bodyAsText(), HttpStatusCode.OK, sent.status)
+        assertEquals(site, sent.headers["Access-Control-Allow-Origin"])
+        val acc = sent.body<WebOrderAccepted>()
+        assertEquals("NEW", client.get("/menu/$slug/web-order/${acc.id}?k=${acc.token}").body<WebOrderStatus>().status)
+    }
+
+    /** No website configured: the switched-off app answers 404. */
+    @Test fun switchedOffWithoutWebsiteIsNotFound() = testApplication {
+        val db = Db.inMemory().also { it.migrate() }
+        application { flosModule(db, openSignup = true, webOrigins = emptyList()) }
+        val client = createClient { followRedirects = false }
+        assertEquals(HttpStatusCode.NotFound, client.get("/app/abc/").status)
+        assertEquals(HttpStatusCode.OK, client.get("/app/abc/sw.js").status)
     }
 }
