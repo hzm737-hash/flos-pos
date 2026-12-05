@@ -89,6 +89,10 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
     /** Orders waiting for payment (delivery, takeaway, a table). */
     val openOrders = salesDao.openOrders().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
+    /** Parked bills waiting for payment (pre-bill P-0001 printed, no receipt and no EET yet). */
+    val parkedBills: StateFlow<List<SaleWithItems>> = openOrders.map { list -> list.filter { it.sale.isParked } }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
     /** Cash that should be in the drawer since the last shift close. */
     @OptIn(ExperimentalCoroutinesApi::class)
     val cashState: StateFlow<CashState> = cashDao.lastClose().flatMapLatest { since ->
@@ -327,9 +331,10 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
         // Web orders paid with the QR code on the ticket: closed now with a receipt and EET (Rozvoz – čeká na platbu).
         r.paidOrders.forEach { (sw, amount) ->
             pay(sw.sale, sw.toCart(), PaymentMethod.QR_TRANSFER, null, bankConfirmed = amount, print = settings.value.deliveryPaidPrint)
-            _messages.tryEmit(tr("Objednávka č. %d zaplacena QR platbou, účtenka vystavena", sw.sale.orderNumber ?: 0))
+            _messages.tryEmit(if (sw.sale.isParked) tr("Účet %s zaplacen QR platbou, účtenka vystavena", sw.sale.parkedLabel.orEmpty())
+                else tr("Objednávka č. %d zaplacena QR platbou, účtenka vystavena", sw.sale.orderNumber ?: 0))
         }
-        announcePayments(r.confirmed.map { (it.total + it.tip) to it.number } + r.paidOrders.map { it.second to tr("objednávka č. %d", it.first.sale.orderNumber ?: 0) })
+        announcePayments(r.confirmed.map { (it.total + it.tip) to it.number } + r.paidOrders.map { it.second to orderName(it.first.sale) })
         r.confirmed.forEach { sale ->
             _messages.tryEmit(if (sale.tip > 0) tr("Platba za účtenku %s přišla, spropitné %s", sale.number, Money.format(sale.tip))
                 else tr("Platba za účtenku %s přišla", sale.number))
@@ -924,7 +929,8 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
         // A delivery / pick-up web order whose ticket carries a QR payment may be paid before the driver is back.
         val webQr = if (settings.value.webOrderQr) openOrders.value.filter { cz.flos.core.WebOrders.variableSymbol(it.sale.note) != null }
             .maxOfOrNull { it.sale.openedAt ?: it.sale.createdAt } else null
-        val newest = listOfNotNull(waiting, webQr).maxOrNull()
+        val parked = parkedBills.value.maxOfOrNull { it.sale.openedAt ?: it.sale.createdAt }
+        val newest = listOfNotNull(waiting, webQr, parked).maxOrNull()
         return cz.flos.core.bank.BankPollPolicy.intervalMs(source, now, qrShownSince, newest)
     }
 
@@ -1036,10 +1042,10 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
      * QR code to show on screen before the customer pays. It uses the number the receipt is
      * about to get, so the variable symbol matches the printed receipt.
      */
-    fun preparePaymentQr(amount: Long = _cart.value.total, orderNote: String? = null): QrPlatba? {
+    fun preparePaymentQr(amount: Long = _cart.value.total, orderNote: String? = null, orderVs: String? = null): QrPlatba? {
         val s = settings.value
         val number = flos.settings.peekReceiptNumber(LocalDate.now().year)
-        return qrFor(amount, orderNote?.let { cz.flos.core.WebOrders.variableSymbol(it) } ?: variableSymbolOf(number), "${s.businessName} uctenka $number")
+        return qrFor(amount, orderVs ?: orderNote?.let { cz.flos.core.WebOrders.variableSymbol(it) } ?: variableSymbolOf(number), "${s.businessName} uctenka $number")
     }
 
     private fun nowMillis(now: LocalDateTime) = now.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
@@ -1159,7 +1165,8 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
         val millis = nowMillis(now)
         val number = flos.settings.nextReceiptNumber(now.year)
         // A web order keeps the variable symbol of the QR payment printed on its ticket (its WEB number).
-        val vs = order?.note?.let { cz.flos.core.WebOrders.variableSymbol(it) } ?: variableSymbolOf(number)
+        // A parked bill keeps the variable symbol of the QR payment on its pre-bill.
+        val vs = order?.takeIf { it.isParked }?.variableSymbol ?: order?.note?.let { cz.flos.core.WebOrders.variableSymbol(it) } ?: variableSymbolOf(number)
         val epc = if (foreign && rate != null) s.eurIban?.let { epcFor(s, it, cart.total, rate, vs, number) } else null
         if (foreign && epc == null) _messages.tryEmit(tr("Kurz EUR není k dispozici, tisknu českou QR platbu"))
         // A mixed payment with a QR part: the QR code is for that part only, and the bank waits for that part.
@@ -1220,11 +1227,12 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
         val cart = _cart.value
         if (cart.isEmpty()) return
         val s = settings.value
-        val note = _editingOrder.value?.note
+        val order = _editingOrder.value
+        val note = order?.note
         // QR Platba for the whole amount, with the variable symbol the receipt will get (as the QR on screen does),
-        // so the bank payment pairs with the receipt. None when no bank account is set.
-        val qr = runCatching { preparePaymentQr(cart.total, note) }.getOrNull()
-        val doc = Receipt("", LocalDateTime.now(), s.cashier, cart, PaymentMethod.CARD, qr = qr, note = note.orEmpty(),
+        // so the bank payment pairs with the receipt. None when no bank account is set. A parked bill keeps its own.
+        val qr = runCatching { preparePaymentQr(cart.total, note, order?.takeIf { it.isParked }?.variableSymbol) }.getOrNull()
+        val doc = Receipt(order?.parkedLabel.orEmpty(), LocalDateTime.now(), s.cashier, cart, PaymentMethod.CARD, qr = qr, note = note.orEmpty(),
             kind = DocumentKind.PRE_BILL)
         printBlocks(ReceiptLayout(s.paperWidth.chars).layout(s.business, doc), tr("Předběžný účet vytištěn"))
     }
@@ -1283,7 +1291,62 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
             time = opened.format(java.time.format.DateTimeFormatter.ofPattern("H:mm")))
     }
 
-    fun reprintOrder(sw: SaleWithItems) = printOrder(sw.sale, sw.toCart())
+    fun reprintOrder(sw: SaleWithItems) = if (sw.sale.isParked) printParked(sw.sale, sw.toCart()) else printOrder(sw.sale, sw.toCart())
+
+    /**
+     * Parks the cart as an unpaid bill (Zaparkovat): it gets its own number P-0001 and a pre-bill with a QR
+     * payment, but no receipt number and nothing in EET. Paying it later (Zaparkované účty) makes the normal
+     * receipt with the next receipt number and sends it to EET; cancelling it records nothing.
+     * A parked bill being changed keeps its number.
+     */
+    fun parkBill() {
+        val cart = _cart.value
+        if (cart.isEmpty()) return
+        val existing = _editingOrder.value
+        val table = currentTable
+        val customer = _customer.value
+        val service = _serviceType.value
+        _cart.value = Cart()
+        _editingOrder.value = null
+        _pendingTable.value = null
+        _customer.value = null
+        _serviceType.value = null
+        _priceList.value = null
+        viewModelScope.launch {
+            val s = settings.value
+            val now = LocalDateTime.now()
+            val number = existing?.parkedNumber ?: flos.settings.nextParkedNumber()
+            val vs = existing?.takeIf { it.isParked }?.variableSymbol ?: cz.flos.core.ParkedBills.variableSymbol(now.year, number)
+            val sale = if (existing != null) {
+                existing.copy(total = cart.total, received = cart.total, discountPercent = cart.discountPercent, parkedNumber = number,
+                    variableSymbol = vs, customerId = customer?.id ?: existing.customerId, serviceType = service)
+                    .also { salesDao.replace(it, itemsOf(cart)) }
+            } else {
+                val millis = nowMillis(now)
+                SaleEntity(
+                    number = "P-$millis", createdAt = millis, openedAt = millis, total = cart.total, received = cart.total,
+                    payment = "", cashier = s.cashier, discountPercent = cart.discountPercent, variableSymbol = vs,
+                    status = SaleStatus.OPEN.name, tableName = table, customerId = customer?.id, serviceType = service, parkedNumber = number,
+                ).let { it.copy(id = salesDao.insert(it, itemsOf(cart))) }
+            }
+            printParked(sale, cart)
+        }
+    }
+
+    /** The pre-bill of a parked bill: its number P-0001 and a QR payment with its own variable symbol. */
+    private fun printParked(sale: SaleEntity, cart: Cart) {
+        val s = settings.value
+        val label = sale.parkedLabel.orEmpty()
+        val qr = runCatching { qrFor(cart.total, sale.variableSymbol, "${s.businessName} ucet $label") }.getOrNull()
+        val opened = LocalDateTime.ofInstant(Instant.ofEpochMilli(sale.openedAt ?: sale.createdAt), ZoneId.systemDefault())
+        val doc = Receipt(label, opened, sale.cashier, cart, PaymentMethod.CARD, qr = qr,
+            note = listOfNotNull(sale.tableName?.let { "Stůl $it" }, sale.note.takeIf { it.isNotBlank() }).joinToString("\n"),
+            kind = DocumentKind.PRE_BILL)
+        printBlocks(ReceiptLayout(s.paperWidth.chars).layout(s.business, doc), tr("Účet %s zaparkován, předúčet vytištěn", label))
+    }
+
+    /** "účet P-0007" for a parked bill, "objednávka č. 12" for any other open order. */
+    fun orderName(sale: SaleEntity): String = sale.parkedLabel?.let { tr("účet %s", it) } ?: tr("objednávka č. %d", sale.orderNumber ?: 0)
 
     // ---- More printers (kitchen, bar, a second receipt printer) ----
     val printerProfiles: StateFlow<List<cz.flos.core.PrinterProfile>> = settings.map { cz.flos.core.PrinterProfile.parse(it.printerProfilesJson) }
@@ -1847,12 +1910,13 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
     /** Cancels an unpaid order. It stays in history as cancelled; nothing is sent to EET. */
     fun cancelOrder(sw: SaleWithItems, reason: String) = viewModelScope.launch {
         if (!allow(cz.flos.core.Permission.CANCEL_ORDER)) return@launch
-        audit(tr("Zrušena objednávka č. %d (%s)", sw.sale.orderNumber ?: 0, Money.format(sw.sale.total)), reason)
+        audit(if (sw.sale.isParked) tr("Zrušen zaparkovaný účet %s (%s)", sw.sale.parkedLabel.orEmpty(), Money.format(sw.sale.total))
+            else tr("Zrušena objednávka č. %d (%s)", sw.sale.orderNumber ?: 0, Money.format(sw.sale.total)), reason)
         val note = listOf(sw.sale.note, reason.trim().takeIf { it.isNotEmpty() }?.let { tr("Zrušeno: %s", it) })
             .filterNot { it.isNullOrBlank() }.joinToString(" · ")
         salesDao.update(sw.sale.copy(status = SaleStatus.VOID.name, note = note, createdAt = System.currentTimeMillis()))
         if (_editingOrder.value?.id == sw.sale.id) clearCart()
-        _messages.tryEmit(tr("Objednávka č. %d zrušena", sw.sale.orderNumber ?: 0))
+        _messages.tryEmit(if (sw.sale.isParked) tr("Účet %s zrušen", sw.sale.parkedLabel.orEmpty()) else tr("Objednávka č. %d zrušena", sw.sale.orderNumber ?: 0))
     }
 
     /** Sends one record now; on failure the background worker takes over. */
@@ -2099,6 +2163,16 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
     suspend fun receiptStatistics(from: LocalDate, to: LocalDate): cz.flos.core.ReceiptStatistics {
         val list = salesDao.between(startOf(from), startOf(to.plusDays(1)))
         return cz.flos.core.ReceiptStatistics.of(statSales(list), from, to, ZoneId.systemDefault())
+    }
+
+    /** Parked bills of a period: how many were paid (receipt + EET) and how many were cancelled. */
+    data class ParkedStats(val paid: Int, val paidTotal: Long, val cancelled: Int, val cancelledTotal: Long)
+
+    suspend fun parkedStatistics(from: LocalDate, to: LocalDate): ParkedStats {
+        val list = salesDao.parkedBetween(startOf(from), startOf(to.plusDays(1)))
+        val paid = list.filter { it.isPaid && !it.cancelled }
+        val cancelled = list.filter { it.saleStatus == SaleStatus.VOID }
+        return ParkedStats(paid.size, paid.sumOf { it.total }, cancelled.size, cancelled.sumOf { it.total })
     }
 
     // ---- EET ----
@@ -2380,7 +2454,10 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
         return cz.flos.core.backoffice.BoTillSnapshot(
             takenAt = System.currentTimeMillis(),
             openOrders = salesDao.openOrders().first().take(max).map { o ->
-                cz.flos.core.backoffice.BoOpenOrder(o.sale.orderNumber, o.sale.tableName, o.sale.note, o.sale.openedAt ?: o.sale.createdAt, o.toCart().total,
+                cz.flos.core.backoffice.BoOpenOrder(o.sale.orderNumber, o.sale.tableName,
+                    // A parked bill has no order number: its P number goes first in the note.
+                    o.sale.parkedLabel?.let { p -> listOf("Zaparkovaný účet $p", o.sale.note).filter { it.isNotBlank() }.joinToString(" · ") } ?: o.sale.note,
+                    o.sale.openedAt ?: o.sale.createdAt, o.toCart().total,
                     o.sale.cashier, o.sale.serviceType, o.sale.kitchenReadyAt != null,
                     o.items.map { cz.flos.core.backoffice.BoOrderLine(it.name, it.quantity, it.unitPrice, it.discountPercent) })
             },

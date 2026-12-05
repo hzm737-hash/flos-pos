@@ -21,6 +21,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -47,9 +48,12 @@ fun ReceiptStatsScreen(vm: PosViewModel) {
     var period by rememberSaveable { mutableStateOf(StatsPeriod.WEEK) }
     var stats by remember { mutableStateOf<ReceiptStatistics?>(null) }
     val range = remember(period) { period.range() }
+    var parkedStats by remember { mutableStateOf<PosViewModel.ParkedStats?>(null) }
+    val parkedNow by vm.parkedBills.collectAsState()
     LaunchedEffect(range) {
         stats = null
         stats = runCatching { vm.receiptStatistics(range.first, range.second) }.getOrNull()
+        parkedStats = runCatching { vm.parkedStatistics(range.first, range.second) }.getOrNull()
     }
     val wide = isWide()
     val count = { n: Long -> n.toString() }
@@ -79,6 +83,11 @@ fun ReceiptStatsScreen(vm: PosViewModel) {
                 if (s.refunds > 0) Kpi(tr("Vratek"), s.refunds.toString())
                 if (s.stornos > 0) Kpi(tr("Storen"), s.stornos.toString())
             }
+        }
+        // Parked bills: still waiting now, and what happened to them in the period.
+        val ps = parkedStats
+        if (parkedNow.isNotEmpty() || (ps != null && ps.paid + ps.cancelled > 0)) item {
+            ParkedCard(parkedNow, ps)
         }
         if (s.countByDay.size > 1) item {
             val fmt = DateTimeFormatter.ofPattern("d.M.")
@@ -137,6 +146,37 @@ private fun LargestCard(s: ReceiptStatistics, modifier: Modifier = Modifier) {
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Text(Money.format(r.amount), fontWeight = FontWeight.Bold)
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ParkedCard(now: List<cz.flos.pos.data.SaleWithItems>, period: PosViewModel.ParkedStats?) {
+    val fmt = remember { DateTimeFormatter.ofPattern("d. M. HH:mm") }
+    Card(shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(tr("Zaparkované účty"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Kpi(tr("Čeká na platbu"), "${now.size} · ${Money.format(now.sumOf { it.sale.total })}")
+                if (period != null) {
+                    Kpi(tr("Zaplaceno v období"), "${period.paid} · ${Money.format(period.paidTotal)}")
+                    Kpi(tr("Zrušeno v období"), "${period.cancelled} · ${Money.format(period.cancelledTotal)}")
+                }
+            }
+            now.forEach { sw ->
+                val sale = sw.sale
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(sale.parkedLabel.orEmpty(), fontWeight = FontWeight.SemiBold)
+                        Text(fmt.format(Instant.ofEpochMilli(sale.openedAt ?: sale.createdAt).atZone(ZoneId.systemDefault())) +
+                            (sale.tableName?.let { " · " + tr("Stůl %s", it) } ?: ""),
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Text(Money.format(sale.total), fontWeight = FontWeight.Bold)
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             }

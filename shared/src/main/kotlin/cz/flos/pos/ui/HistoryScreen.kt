@@ -456,7 +456,8 @@ private fun SaleRow(sw: SaleWithItems, fmt: SimpleDateFormat, eet: List<EetRecor
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(
-                    if (s.isPaid) s.number else tr("Objednávka č. %d", s.orderNumber ?: 0),
+                    if (s.isPaid) s.number + (s.parkedLabel?.let { " ($it)" } ?: "")
+                    else s.parkedLabel?.let { tr("Účet %s", it) } ?: tr("Objednávka č. %d", s.orderNumber ?: 0),
                     fontWeight = FontWeight.SemiBold,
                     textDecoration = if (muted) TextDecoration.LineThrough else null,
                 )

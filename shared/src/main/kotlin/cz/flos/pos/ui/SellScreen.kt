@@ -170,6 +170,8 @@ fun SellScreen(vm: PosViewModel) {
             onDismiss = { paying = false },
             onMixed = { parts, given -> vm.checkoutMixed(parts, given) { paying = false; showCartOnPhone = false } },
             orderNote = order?.note,
+            orderVs = order?.takeIf { it.isParked }?.variableSymbol,
+            onPark = { vm.parkBill(); paying = false; showCartOnPhone = false },
         ) { method, given ->
             vm.checkout(method, given) { paying = false; showCartOnPhone = false }
         }

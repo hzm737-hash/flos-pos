@@ -123,6 +123,7 @@ internal fun ReceiptDetailDialog(
                     Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(
                             when {
+                                (s.isOpen || s.saleStatus == SaleStatus.VOID) && s.isParked -> tr("Účet %s", s.parkedLabel.orEmpty())
                                 s.isOpen || s.saleStatus == SaleStatus.VOID -> tr("Objednávka č. %d", s.orderNumber ?: 0)
                                 s.isRefund -> tr("Vratka %s", s.number)
                                 else -> tr("Účtenka %s", s.number)

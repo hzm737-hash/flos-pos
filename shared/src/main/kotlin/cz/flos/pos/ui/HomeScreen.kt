@@ -7,6 +7,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material3.Badge
 import androidx.compose.material.icons.rounded.Calculate
+import androidx.compose.material.icons.rounded.LocalParking
 import androidx.compose.material.icons.rounded.PieChart
 import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.Insights
@@ -83,7 +84,10 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 /** A tile of the home screen: what it opens, its icon and colour. */
-private data class HomeTile(val label: String, val icon: ImageVector, val color: Color, val screen: Screen, val note: String? = null)
+private data class HomeTile(val label: String, val icon: ImageVector, val color: Color, val screen: Screen, val note: String? = null) {
+    /** The note is a count shown as a red badge on the icon (unpaid orders, parked bills). */
+    val badge: Boolean get() = screen == Screen.ORDERS || screen == Screen.PARKED
+}
 
 /**
  * The till's home: the business and the time, a warning only when EET needs attention, three big
@@ -94,7 +98,9 @@ private data class HomeTile(val label: String, val icon: ImageVector, val color:
 fun HomeScreen(vm: PosViewModel, open: (Screen) -> Unit) {
     val settings by vm.settings.collectAsState()
     val cash by vm.cashState.collectAsState()
-    val openOrders by vm.openOrders.collectAsState()
+    val allOpen by vm.openOrders.collectAsState()
+    val openOrders = remember(allOpen) { allOpen.filterNot { it.sale.isParked } }
+    val parked by vm.parkedBills.collectAsState()
     var now by remember { mutableStateOf(LocalDateTime.now()) }
     LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(30_000); now = LocalDateTime.now() } }
 
@@ -144,6 +150,8 @@ fun HomeScreen(vm: PosViewModel, open: (Screen) -> Unit) {
                         HomeTile(tr("Přehledy"), Icons.Rounded.PieChart, FlosColors.Turquoise, Screen.SHIFTS),
                         HomeTile(tr("Objednávky"), Icons.Rounded.DeliveryDining, FlosColors.Tomato, Screen.ORDERS,
                             if (openOrders.isNotEmpty()) "${openOrders.size}" else null),
+                        HomeTile(tr("Zaparkované účty"), Icons.Rounded.LocalParking, FlosColors.GoldDeep, Screen.PARKED,
+                            if (parked.isNotEmpty()) "${parked.size}" else null),
                         HomeTile(tr("Denní uzávěrka"), Icons.Rounded.Insights, FlosColors.Lapis, Screen.REPORT),
                         HomeTile(tr("Statistiky"), Icons.Rounded.BarChart, FlosColors.Plum, Screen.STATS),
                         HomeTile(tr("Statistiky účtenek"), Icons.Rounded.QueryStats, FlosColors.Sky, Screen.RECEIPT_STATS),
@@ -241,12 +249,12 @@ private fun Tile(t: HomeTile, modifier: Modifier, onClick: () -> Unit) {
     ) {
         Box {
             IconBadge(t.icon, t.color, 60.dp)
-            if (t.note != null && t.screen == Screen.ORDERS) Badge(Modifier.align(Alignment.TopEnd)) { Text(t.note) }
+            if (t.note != null && t.badge) Badge(Modifier.align(Alignment.TopEnd)) { Text(t.note) }
         }
         Spacer(Modifier.height(8.dp))
         Text(t.label, textAlign = TextAlign.Center, fontWeight = FontWeight.SemiBold, maxLines = 2, minLines = 2,
             style = MaterialTheme.typography.bodyMedium, overflow = TextOverflow.Ellipsis)
-        if (t.note != null && t.screen != Screen.ORDERS)
+        if (t.note != null && !t.badge)
             Text(t.note, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
     }
 }

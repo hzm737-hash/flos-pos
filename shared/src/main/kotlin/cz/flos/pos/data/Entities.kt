@@ -120,7 +120,14 @@ data class SaleEntity(
     val cashPart: Long = 0,
     /** Service type chosen at the till: "Na místě", "S sebou", "Rozvoz"… */
     val serviceType: String? = null,
+    /**
+     * Number of a parked bill ("P-0007", see cz.flos.core.ParkedBills): an open bill with a pre-bill and QR payment
+     * ([variableSymbol]); it keeps the number after it is paid (then it also has a normal receipt number) or cancelled.
+     */
+    val parkedNumber: Int? = null,
 ) {
+    val isParked: Boolean get() = parkedNumber != null
+    val parkedLabel: String? get() = parkedNumber?.let(cz.flos.core.ParkedBills::label)
     val parts: List<cz.flos.core.PaymentPart> get() = cz.flos.core.PaymentPart.parse(paymentParts)
     val isMixed: Boolean get() = parts.size > 1
     /** QR payment share of a mixed payment (0 when there is none). */

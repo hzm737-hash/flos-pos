@@ -167,7 +167,7 @@ class ReceiptLayout(private val width: Int) {
 
         val fiscal = r.kind == DocumentKind.RECEIPT
         val title = when {
-            r.kind == DocumentKind.PRE_BILL -> "PŘEDBĚŽNÝ ÚČET"
+            r.kind == DocumentKind.PRE_BILL -> if (r.number.isNotBlank()) "PŘEDBĚŽNÝ ÚČET ${r.number}" else "PŘEDBĚŽNÝ ÚČET"
             r.kind == DocumentKind.ORDER -> "OBJEDNÁVKA č. ${r.number}"
             r.kind == DocumentKind.QUOTE -> "CENOVÁ NABÍDKA č. ${r.number}"
             r.kind == DocumentKind.PROFORMA -> "ZÁLOHOVÁ FAKTURA č. ${r.number}"

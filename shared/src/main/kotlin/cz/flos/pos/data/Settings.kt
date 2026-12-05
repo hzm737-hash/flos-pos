@@ -546,7 +546,7 @@ class SettingsStore(private val prefs: KeyValueStore) {
     fun exportAll(): Map<String, String> {
         val s = _state.value
         val year = java.time.LocalDate.now().year
-        val counters = ((year - 1)..(year + 1)).map { "receiptSeq_$it" } + "orderSeq" +
+        val counters = ((year - 1)..(year + 1)).map { "receiptSeq_$it" } + "orderSeq" + "parkedSeq" +
             listOf("imapValidity_${s.imapUser}", "imapUid_${s.imapUser}")
         return toMap(s) + counters.mapNotNull { k -> prefs.get(k)?.let { k to it } }
     }
@@ -738,7 +738,7 @@ class SettingsStore(private val prefs: KeyValueStore) {
     @Synchronized
     fun restartNumbering() {
         val year = java.time.LocalDate.now().year
-        prefs.put(((year - 1)..(year + 1)).associate { "receiptSeq_$it" to "0" } + ("orderSeq" to "0"))
+        prefs.put(((year - 1)..(year + 1)).associate { "receiptSeq_$it" to "0" } + ("orderSeq" to "0") + ("parkedSeq" to "0"))
     }
 
     /** Next number for an open order (delivery, table); separate from receipt numbers. */
@@ -746,6 +746,14 @@ class SettingsStore(private val prefs: KeyValueStore) {
     fun nextOrderNumber(): Int {
         val next = nextIn("orderSeq")
         prefs.put(mapOf("orderSeq" to next.toString()))
+        return next
+    }
+
+    /** Next parked bill number (P-0001, P-0002…); its own counter, apart from receipts and orders. */
+    @Synchronized
+    fun nextParkedNumber(): Int {
+        val next = nextIn("parkedSeq")
+        prefs.put(mapOf("parkedSeq" to next.toString()))
         return next
     }
 }
