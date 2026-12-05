@@ -31,11 +31,12 @@ val FlosJson = Json { ignoreUnknownKeys = true; encodeDefaults = true; explicitN
 
 /**
  * @param webOrigins websites that may send orders from the browser (FLOS_WEB_ORIGINS), see [webOriginsFromEnv].
+ * @param customerApp serve the customers' app at /app/<slug>/ (FLOS_CUSTOMER_APP=on), see [customerAppFromEnv].
  * @param openSignup when false (the default for a live server), "Založit firmu" works only while the
  *   database has no users yet: the first person to sign up becomes the owner, and after that new
  *   people are added by the owner under Users. Set FLOS_OPEN_SIGNUP=true to allow anyone to sign up.
  */
-fun Application.flosModule(db: Db, openSignup: Boolean = false, webOrigins: List<String> = webOriginsFromEnv()) {
+fun Application.flosModule(db: Db, openSignup: Boolean = false, webOrigins: List<String> = webOriginsFromEnv(), customerApp: Boolean = customerAppFromEnv()) {
     installHardening()
     val throttle = Throttle()
     // HEAD requests get the same answer as GET without a body (Google Play checks the privacy page with HEAD).
@@ -60,7 +61,8 @@ fun Application.flosModule(db: Db, openSignup: Boolean = false, webOrigins: List
         get("/health") { call.respondText("ok") }
         /** Public digital menu (QR menu), rendered here from the till's data; ordering from the table. */
         menuRoutes(db)
-        customerAppRoutes(db)
+        /** The customers' app at /app/<slug>/: off by default (sends people to the website), FLOS_CUSTOMER_APP=on serves it. */
+        customerAppRoutes(db, customerApp, webOrigins.firstOrNull { it.startsWith("https://") })
         /** Delivery and pick-up orders from the restaurant's own website. */
         webOrderRoutes(db, webOrigins)
         /** Table reservations from the restaurant's own website. */

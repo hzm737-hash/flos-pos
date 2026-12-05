@@ -12,6 +12,13 @@ import io.ktor.server.response.respondText
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
 
+/**
+ * The customers' app is off unless FLOS_CUSTOMER_APP=on (Pizza Fresca's own website is its app since
+ * 2026-12). The public order, availability, order-status and reservation API is not affected.
+ */
+fun customerAppFromEnv(): Boolean =
+    System.getenv("FLOS_CUSTOMER_APP").orEmpty().trim().lowercase() in setOf("on", "true", "1", "yes")
+
 /** Changes with every server start, so an installed app picks up new app files after a deploy. */
 private val SW_VERSION = System.currentTimeMillis().toString(36)
 
@@ -20,7 +27,8 @@ private val SW_VERSION = System.currentTimeMillis().toString(36)
  * "Vyprodáno", half & half pizza, delivery and pick-up orders with live status, table reservations).
  * It uses the same public order and reservation API as the website.
  */
-internal fun Route.customerAppRoutes(db: Db) {
+internal fun Route.customerAppRoutes(db: Db, enabled: Boolean = true, home: String? = null) {
+    if (!enabled) return customerAppOffRoutes(home)
     suspend fun menuOf(slug: String): MenuData? {
         if (!CustomerApp.SLUG.matches(slug)) return null
         return db.tx {
@@ -60,3 +68,35 @@ internal fun Route.customerAppRoutes(db: Db) {
         call.respondText(CustomerApp.serviceWorker(slug, SW_VERSION), ContentType.Text.JavaScript.withCharset(Charsets.UTF_8))
     }
 }
+
+/**
+ * The customers' app switched off: its page sends people to the restaurant's website ([home], the first
+ * FLOS_WEB_ORIGINS entry; 404 without one), its data and files are gone, and sw.js is a clean-up worker
+ * that removes the app's saved copy from phones that installed it and reopens the address (= the website).
+ */
+private fun Route.customerAppOffRoutes(home: String?) {
+    suspend fun io.ktor.server.application.ApplicationCall.away() {
+        response.headers.append("Cache-Control", "no-store")
+        if (home != null) respondRedirect(home) else respondText("Aplikace nenalezena", status = HttpStatusCode.NotFound)
+    }
+    get("/app/{slug}") { call.away() }
+    get("/app/{slug}/") { call.away() }
+    get("/app/{slug}/sw.js") {
+        call.response.headers.append("Cache-Control", "no-cache")
+        call.respondText(CLEANUP_WORKER, ContentType.Text.JavaScript.withCharset(Charsets.UTF_8))
+    }
+    get("/app/{slug}/{rest...}") { call.respondText("", status = HttpStatusCode.NotFound) }
+    get("/customer-app.js") { call.respondText("", status = HttpStatusCode.NotFound) }
+    get("/customer-app.css") { call.respondText("", status = HttpStatusCode.NotFound) }
+}
+
+internal const val CLEANUP_WORKER = """// Flos customer app removed: delete its saved copy, remove this worker, reopen the page.
+self.addEventListener("install", () => self.skipWaiting());
+self.addEventListener("activate", e => e.waitUntil((async () => {
+  const keys = await caches.keys();
+  await Promise.all(keys.filter(k => k.startsWith("flos-app-")).map(k => caches.delete(k)));
+  await self.registration.unregister();
+  const wins = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+  wins.forEach(w => w.navigate(w.url).catch(() => {}));
+})()));
+"""

@@ -10,6 +10,7 @@ import io.ktor.server.netty.Netty
  *  - PORT (default 8080)
  *  - DATABASE_URL, e.g. jdbc:postgresql://localhost:5432/flos  (default: a local H2 file ./data/flos)
  *  - DATABASE_USER, DATABASE_PASSWORD
+ *  - FLOS_CUSTOMER_APP=on to serve the customers' app at /app/<slug>/ (default off: it sends people to the website)
  *  - FLOS_OPEN_SIGNUP=true to let anyone register a new business (default: only the first sign-up)
  */
 fun main() {
