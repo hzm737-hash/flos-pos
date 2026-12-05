@@ -149,7 +149,7 @@ fun ParkedScreen(vm: PosViewModel, onEdit: () -> Unit) {
 
     paying?.let { sw ->
         PaymentDialog(vm, sw.sale.total, title = tr("Účet %s", sw.sale.parkedLabel.orEmpty()), onDismiss = { paying = null },
-            orderNote = sw.sale.note, orderVs = sw.sale.variableSymbol) { method, given ->
+            listOrder = sw) { method, given ->
             vm.payOrder(sw, method, given); paying = null
         }
     }

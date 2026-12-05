@@ -87,6 +87,10 @@ interface SalesDao {
     @Update
     suspend fun update(s: SaleEntity)
 
+    /** Gives an open order its QR variable symbol, unless it already has one; nothing else on the order changes. */
+    @Query("UPDATE sales SET variableSymbol = :vs WHERE id = :id AND variableSymbol IS NULL AND status = 'OPEN'")
+    suspend fun setOpenSymbol(id: Long, vs: String)
+
     @Transaction
     @Query("SELECT * FROM sales ORDER BY createdAt DESC LIMIT :limit")
     fun recent(limit: Int = 300): Flow<List<SaleWithItems>>

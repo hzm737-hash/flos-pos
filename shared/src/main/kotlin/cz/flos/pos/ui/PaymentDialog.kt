@@ -54,10 +54,8 @@ fun PaymentDialog(
     onDismiss: () -> Unit,
     /** When set, the dialog also offers a mixed payment (vouchers, card and the rest in cash). */
     onMixed: ((List<cz.flos.core.PaymentPart>, Long?) -> Unit)? = null,
-    /** Note of the open order being paid: a web order's QR payment keeps the variable symbol from its ticket. */
-    orderNote: String? = null,
-    /** Variable symbol of a parked bill being paid (from its pre-bill). */
-    orderVs: String? = null,
+    /** The open order or parked bill being paid from a list (not the cart on the till): its QR keeps the bill's own symbol. */
+    listOrder: cz.flos.pos.data.SaleWithItems? = null,
     /** When set, the dialog offers "Zaparkovat": the bill is kept unpaid with a pre-bill P-0001 (no receipt, no EET yet). */
     onPark: (() -> Unit)? = null,
     onConfirm: (PaymentMethod, Long?) -> Unit,
@@ -83,9 +81,9 @@ fun PaymentDialog(
         cz.flos.core.PaymentPart(PaymentMethod.QR_TRANSFER, qrPart),
         cz.flos.core.PaymentPart(PaymentMethod.CASH, cashPart),
     ).filter { it.amount > 0 }
-    val mixedQr = remember(qrPart, orderNote) { if (restByQr && qrPart > 0) vm.preparePaymentQr(qrPart, orderNote, orderVs) else null }
+    val mixedQr = remember(qrPart, listOrder) { if (restByQr && qrPart > 0) vm.preparePaymentQr(qrPart, listOrder) else null }
     var given by remember { mutableStateOf("") }
-    val qr = remember(total, orderNote) { vm.preparePaymentQr(total, orderNote, orderVs) }
+    val qr = remember(total, listOrder) { vm.preparePaymentQr(total, listOrder) }
     LaunchedEffect(Unit) { vm.setForeignTransfer(false); vm.setPaidByHand(false) }
     val cashDue = Money.roundToCrowns(total)
     val givenHaler = Money.parse(given)
