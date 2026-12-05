@@ -546,7 +546,7 @@ class SettingsStore(private val prefs: KeyValueStore) {
     fun exportAll(): Map<String, String> {
         val s = _state.value
         val year = java.time.LocalDate.now().year
-        val counters = ((year - 1)..(year + 1)).map { "receiptSeq_$it" } + "orderSeq" + "parkedSeq" +
+        val counters = ((year - 1)..(year + 1)).map { "receiptSeq_$it" } + "orderSeq" + "parkedSeq" + "qrSymbolSeq" +
             listOf("imapValidity_${s.imapUser}", "imapUid_${s.imapUser}")
         return toMap(s) + counters.mapNotNull { k -> prefs.get(k)?.let { k to it } }
     }
@@ -746,6 +746,14 @@ class SettingsStore(private val prefs: KeyValueStore) {
     fun nextOrderNumber(): Int {
         val next = nextIn("orderSeq")
         prefs.put(mapOf("orderSeq" to next.toString()))
+        return next
+    }
+
+    /** Next number for the variable symbol of a QR payment shown before the receipt exists (see ParkedBills.paymentSymbol). */
+    @Synchronized
+    fun nextPaymentSymbolNumber(): Int {
+        val next = nextIn("qrSymbolSeq")
+        prefs.put(mapOf("qrSymbolSeq" to next.toString()))
         return next
     }
 

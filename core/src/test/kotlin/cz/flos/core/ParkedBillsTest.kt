@@ -11,6 +11,8 @@ class ParkedBillsTest {
         assertEquals("P-12345", ParkedBills.label(12345))
         assertEquals("2026900007", ParkedBills.variableSymbol(2026, 7))
         assertEquals(10, ParkedBills.variableSymbol(2026, 99_999).length)
+        assertEquals("2026800012", ParkedBills.paymentSymbol(2026, 12))
+        assertEquals(10, ParkedBills.paymentSymbol(2026, 123_456).length)
     }
 
     @Test fun parseTypedNumber() {

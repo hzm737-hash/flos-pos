@@ -53,7 +53,10 @@ object PaymentMatcher {
     fun match(payment: IncomingPayment, waiting: List<ExpectedPayment>): MatchResult {
         if (payment.amount <= 0) return MatchResult.NoMatch
         val vs = variableSymbolOf(payment)
-        val byVs = vs?.let { v -> waiting.firstOrNull { normalizeVs(it.variableSymbol) == v } }
+        // Several waiting receipts can carry the same symbol (receipts made before each bill had its own);
+        // the one that still waits for exactly this amount gets it, otherwise the first one.
+        val sameVs = vs?.let { v -> waiting.filter { normalizeVs(it.variableSymbol) == v } }.orEmpty()
+        val byVs = sameVs.firstOrNull { valueIn(payment, it) == it.total - it.alreadyPaid } ?: sameVs.firstOrNull()
         val target = byVs ?: byAmount(payment, waiting) ?: return MatchResult.NoMatch
         val value = valueIn(payment, target) ?: return MatchResult.NoMatch
         return settle(target, value)

@@ -16,6 +16,12 @@ object ParkedBills {
      */
     fun variableSymbol(year: Int, number: Int): String = year.toString() + "9" + (number % 100_000).toString().padStart(5, '0')
 
+    /**
+     * Variable symbol of a QR payment shown or printed before the receipt exists (pre-bill, QR on the screen):
+     * year, an 8 and a running number ("2026800012"). Each bill gets its own, so two guests never get the same one.
+     */
+    fun paymentSymbol(year: Int, number: Int): String = year.toString() + "8" + (number % 100_000).toString().padStart(5, '0')
+
     /** The number typed to find a bill: "7", "p7", "P-0007" → 7; null when there is no number. */
     fun parse(text: String): Int? = text.filter(Char::isDigit).takeIf { it.isNotEmpty() && it.length <= 6 }?.toInt()
 }

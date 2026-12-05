@@ -273,8 +273,8 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
         val s = settings.value
         val iban = s.eurIban ?: return null
         val rate = eurRate() ?: return null
-        val number = flos.settings.peekReceiptNumber(LocalDate.now().year)
-        return epcFor(s, iban, amount, rate, variableSymbolOf(number), number) to rate
+        val vs = qrSymbolFor(_cart.value, _editingOrder.value)
+        return epcFor(s, iban, amount, rate, vs, vs) to rate
     }
 
     private fun epcFor(s: AppSettings, iban: String, amount: Long, rate: Double, vs: String, number: String) = cz.flos.core.EpcQr(
@@ -1039,14 +1039,43 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
     private fun variableSymbolOf(number: String) = number.filter(Char::isDigit).takeLast(10)
 
     /**
-     * QR code to show on screen before the customer pays. It uses the number the receipt is
-     * about to get, so the variable symbol matches the printed receipt.
+     * QR code to show on screen before the customer pays: for the cart on the till, or for [listOrder] when an
+     * order is paid from a list. Its variable symbol is the bill's own (see [qrSymbolFor]); the receipt keeps it.
      */
-    fun preparePaymentQr(amount: Long = _cart.value.total, orderNote: String? = null, orderVs: String? = null): QrPlatba? {
+    fun preparePaymentQr(amount: Long = _cart.value.total, listOrder: SaleWithItems? = null): QrPlatba? {
         val s = settings.value
-        val number = flos.settings.peekReceiptNumber(LocalDate.now().year)
-        return qrFor(amount, orderVs ?: orderNote?.let { cz.flos.core.WebOrders.variableSymbol(it) } ?: variableSymbolOf(number), "${s.businessName} uctenka $number")
+        if (s.iban == null) return null
+        val vs = if (listOrder != null) qrSymbolFor(listOrder.toCart(), listOrder.sale) else qrSymbolFor(_cart.value, _editingOrder.value)
+        return qrFor(amount, vs, "${s.businessName} platba $vs")
     }
+
+    /** Variable symbol given to the cart on the till before payment (QR on the screen or a pre-bill), with that cart. */
+    private var qrReservation: Pair<Cart, String>? = null
+
+    /**
+     * The variable symbol for a QR payment before the receipt exists. Every bill gets its own: a web order its WEB
+     * number, an open order or parked bill the one it already has, otherwise a new one ("2026800012") that is kept
+     * on the open order, or with this cart while it does not change. Two guests never get the same symbol, so each
+     * bank payment pairs with the right receipt. (It used to be the number the next receipt would get, which every
+     * pre-bill printed before the next payment shared.)
+     */
+    private fun qrSymbolFor(cart: Cart, order: SaleEntity?): String {
+        order?.variableSymbol?.let { return it }
+        order?.id?.let { orderSymbols[it] }?.let { return it }
+        order?.note?.let { cz.flos.core.WebOrders.variableSymbol(it) }?.let { return it }
+        if (order == null) qrReservation?.takeIf { it.first == cart }?.let { return it.second }
+        val vs = cz.flos.core.ParkedBills.paymentSymbol(LocalDate.now().year, flos.settings.nextPaymentSymbolNumber())
+        if (order != null && order.isOpen && order.id != 0L) {
+            // Kept on the open order (a table, a delivery), so a pre-bill printed now and the payment later match.
+            orderSymbols[order.id] = vs
+            if (_editingOrder.value?.id == order.id) _editingOrder.value = _editingOrder.value?.copy(variableSymbol = vs)
+            viewModelScope.launch { salesDao.setOpenSymbol(order.id, vs) }
+        } else qrReservation = cart to vs
+        return vs
+    }
+
+    /** Symbols just given to open orders, for a list entry read before the database had them. */
+    private val orderSymbols = mutableMapOf<Long, String>()
 
     private fun nowMillis(now: LocalDateTime) = now.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
 
@@ -1121,15 +1150,19 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
         val table = currentTable
         val foreign = _foreignTransfer.value && payment == PaymentMethod.QR_TRANSFER
         _foreignTransfer.value = false
+        // The QR code shown for this part carried the whole bill's symbol; the rest gets a new one next time.
+        val partVs = order?.variableSymbol ?: qrReservation?.takeIf { it.first == cart }?.second
+        qrReservation = null
+        if (order != null && !order.isParked) orderSymbols.remove(order.id)
         _cart.value = rest
         onDone()
         viewModelScope.launch {
             if (order != null) {
-                val updated = order.copy(total = rest.total, received = rest.total)
+                val updated = order.copy(total = rest.total, received = rest.total, variableSymbol = order.variableSymbol.takeIf { order.isParked })
                 salesDao.replace(updated, itemsOf(rest))
                 _editingOrder.value = updated
             }
-            pay(null, part, payment, cashGiven, foreign, table, _customer.value)
+            pay(null, part, payment, cashGiven, foreign, table, _customer.value, presetVs = partVs)
         }
     }
 
@@ -1152,6 +1185,8 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
         service: String? = order?.serviceType,
         /** The bank already confirmed this amount (a web order paid with the QR code on its ticket). */
         bankConfirmed: Long? = null,
+        /** Variable symbol already shown or printed for this bill (split bill: the one of the whole cart). */
+        presetVs: String? = null,
         print: Boolean? = null,
         /** False for a receipt that replaces another one: the kitchen already has the order. */
         kitchen: Boolean = true,
@@ -1165,8 +1200,11 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
         val millis = nowMillis(now)
         val number = flos.settings.nextReceiptNumber(now.year)
         // A web order keeps the variable symbol of the QR payment printed on its ticket (its WEB number).
-        // A parked bill keeps the variable symbol of the QR payment on its pre-bill.
-        val vs = order?.takeIf { it.isParked }?.variableSymbol ?: order?.note?.let { cz.flos.core.WebOrders.variableSymbol(it) } ?: variableSymbolOf(number)
+        // An open order or parked bill keeps the variable symbol of the QR payment shown or printed for it;
+        // a cart paid on the till keeps the one its QR code or pre-bill showed.
+        val reserved = if (order == null) qrReservation?.takeIf { it.first == cart }?.second else null
+        if (reserved != null) qrReservation = null
+        val vs = presetVs ?: order?.variableSymbol ?: order?.id?.let { orderSymbols.remove(it) } ?: order?.note?.let { cz.flos.core.WebOrders.variableSymbol(it) } ?: reserved ?: variableSymbolOf(number)
         val epc = if (foreign && rate != null) s.eurIban?.let { epcFor(s, it, cart.total, rate, vs, number) } else null
         if (foreign && epc == null) _messages.tryEmit(tr("Kurz EUR není k dispozici, tisknu českou QR platbu"))
         // A mixed payment with a QR part: the QR code is for that part only, and the bank waits for that part.
@@ -1229,9 +1267,9 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
         val s = settings.value
         val order = _editingOrder.value
         val note = order?.note
-        // QR Platba for the whole amount, with the variable symbol the receipt will get (as the QR on screen does),
-        // so the bank payment pairs with the receipt. None when no bank account is set. A parked bill keeps its own.
-        val qr = runCatching { preparePaymentQr(cart.total, note, order?.takeIf { it.isParked }?.variableSymbol) }.getOrNull()
+        // QR Platba for the whole amount with the bill's own variable symbol (the same as the QR on screen), which the
+        // receipt keeps, so the bank payment pairs with this bill only. None when no bank account is set.
+        val qr = if (s.iban == null) null else runCatching { qrFor(cart.total, qrSymbolFor(cart, order), "${s.businessName} platba") }.getOrNull()
         val doc = Receipt(order?.parkedLabel.orEmpty(), LocalDateTime.now(), s.cashier, cart, PaymentMethod.CARD, qr = qr, note = note.orEmpty(),
             kind = DocumentKind.PRE_BILL)
         printBlocks(ReceiptLayout(s.paperWidth.chars).layout(s.business, doc), tr("Předběžný účet vytištěn"))
@@ -1306,6 +1344,9 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
         val table = currentTable
         val customer = _customer.value
         val service = _serviceType.value
+        // A QR already shown or printed for this bill keeps its symbol, in case the guest pays that one.
+        val shownVs = existing?.variableSymbol ?: existing?.id?.let { orderSymbols.remove(it) }
+            ?: if (existing == null) qrReservation?.takeIf { it.first == cart }?.second?.also { qrReservation = null } else null
         _cart.value = Cart()
         _editingOrder.value = null
         _pendingTable.value = null
@@ -1316,7 +1357,7 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
             val s = settings.value
             val now = LocalDateTime.now()
             val number = existing?.parkedNumber ?: flos.settings.nextParkedNumber()
-            val vs = existing?.takeIf { it.isParked }?.variableSymbol ?: cz.flos.core.ParkedBills.variableSymbol(now.year, number)
+            val vs = shownVs ?: cz.flos.core.ParkedBills.variableSymbol(now.year, number)
             val sale = if (existing != null) {
                 existing.copy(total = cart.total, received = cart.total, discountPercent = cart.discountPercent, parkedNumber = number,
                     variableSymbol = vs, customerId = customer?.id ?: existing.customerId, serviceType = service)

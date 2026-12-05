@@ -55,6 +55,14 @@ class BankTest {
         assertEquals(MatchResult.Paid(1, 25000, 1700), r)
     }
 
+    @Test fun sameSymbolGoesToTheReceiptWithThatAmount() {
+        val waiting = listOf(ExpectedPayment(1, "2026000130", 91000), ExpectedPayment(2, "2026000130", 87000), ExpectedPayment(3, "2026000131", 50000))
+        assertEquals(MatchResult.Paid(2, 87000, 0), PaymentMatcher.match(IncomingPayment("a", 87000, "2026000130"), waiting))
+        assertEquals(MatchResult.Paid(1, 91000, 0), PaymentMatcher.match(IncomingPayment("b", 91000, "2026000130"), waiting))
+        // No receipt with that amount: the first one with the symbol, as before.
+        assertEquals(MatchResult.Underpaid(1, 50000, 41000), PaymentMatcher.match(IncomingPayment("c", 50000, "2026000130"), waiting))
+    }
+
     @Test fun underpaidThenToppedUp() {
         val first = PaymentMatcher.match(IncomingPayment("a", 20000, "5"), listOf(ExpectedPayment(7, "5", 25000)))
         assertEquals(MatchResult.Underpaid(7, 20000, 5000), first)
