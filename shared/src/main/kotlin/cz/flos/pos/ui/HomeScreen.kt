@@ -108,16 +108,16 @@ fun HomeScreen(vm: PosViewModel, open: (Screen) -> Unit) {
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Column(Modifier.widthIn(max = 980.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    // Header: lotus, Flos, the business and the time.
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Lotus(40.dp)
-                        Spacer(Modifier.width(10.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text("FLOS POS", fontSize = 26.sp, fontWeight = FontWeight.ExtraBold, color = FlosColors.LapisDeep, letterSpacing = 1.sp)
+                    // Header: the lotus on the left, FLOS POS and the till's name in the middle, the time on the right.
+                    Box(Modifier.fillMaxWidth()) {
+                        Lotus(40.dp, Modifier.align(Alignment.CenterStart))
+                        Column(Modifier.align(Alignment.Center).padding(horizontal = 112.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("FLOS POS", fontSize = 26.sp, fontWeight = FontWeight.ExtraBold, color = FlosColors.LapisDeep, letterSpacing = 1.sp, maxLines = 1)
                             // The till's name from the back office (e.g. "Pizza Fresca – hlavní"), else the business.
-                            Text(settings.boDeviceName.ifBlank { settings.businessName }, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                            Text(settings.boDeviceName.ifBlank { settings.businessName }, style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
                         }
-                        Column(horizontalAlignment = Alignment.End) {
+                        Column(Modifier.align(Alignment.CenterEnd), horizontalAlignment = Alignment.End) {
                             Text(now.format(DateTimeFormatter.ofPattern("H:mm")), fontSize = 22.sp, fontWeight = FontWeight.Bold, color = FlosColors.LapisDeep)
                             Text(dayName(now.toLocalDate()), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
