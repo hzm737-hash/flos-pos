@@ -249,8 +249,8 @@ class ReceiptLayout(private val width: Int) {
                 DocumentKind.SALES_ORDER -> r.validUntil?.let { add(ReceiptBlock.Line("Termín: ${it.format(dayFmt)}", Align.CENTER, bold = true)) }
                 else -> {
                     add(ReceiptBlock.Line(if (r.kind == DocumentKind.ORDER) "NEZAPLACENO" else "Účet zatím není zaplacen.", Align.CENTER, bold = true))
-                    // An order paid on delivery: the customer can pay with the QR payment from the ticket.
-                    if (r.kind == DocumentKind.ORDER) r.qr?.let { qr ->
+                    // An order paid on delivery, or a pre-bill at the table: the customer can pay with the QR payment from the paper.
+                    if (r.kind == DocumentKind.ORDER || r.kind == DocumentKind.PRE_BILL) r.qr?.let { qr ->
                         qr.amount?.let { add(ReceiptBlock.Line(twoCol("K úhradě", Money.format(it)), bold = true)) }
                         add(ReceiptBlock.Line("QR Platba", Align.CENTER, bold = true))
                         add(ReceiptBlock.Qr(qr.toSpayd()))

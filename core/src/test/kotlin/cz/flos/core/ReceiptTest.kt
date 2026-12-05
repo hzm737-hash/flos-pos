@@ -39,8 +39,13 @@ class ReceiptTest {
         assertTrue(text.contains("PŘEDBĚŽNÝ ÚČET"))
         assertTrue(text.contains("Není daňový doklad"))
         assertTrue(text.contains("Stůl 4"))
-        // No receipt number, payment, QR or EET data on a check print.
-        assertTrue(!text.contains("Číslo:") && !text.contains("Platba") && !text.contains("[QR]") && !text.contains("Evidenční"))
+        // No receipt number, payment method or EET data on a check print; the QR Platba for the amount is there.
+        assertTrue(!text.contains("Číslo:") && !text.lines().any { it.startsWith("Platba") } && !text.contains("Evidenční"))
+        assertTrue(text.contains("QR Platba") && text.contains("[QR] SPD*1.0*ACC:CZ6508000000192000145399*AM:163.50"))
+        assertTrue(text.contains("VS: 2025000001"))
+        // Without a bank account there is no QR.
+        val plain = ReceiptLayout.toPlainText(ReceiptLayout(32).layout(business, r.copy(qr = null)), 32)
+        assertTrue(!plain.contains("[QR]") && !plain.contains("QR Platba"))
     }
 
     @Test fun orderTicketShowsNumberAndUnpaid() {
