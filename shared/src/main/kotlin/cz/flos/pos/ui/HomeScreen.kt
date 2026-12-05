@@ -99,7 +99,7 @@ fun HomeScreen(vm: PosViewModel, open: (Screen) -> Unit) {
     LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(30_000); now = LocalDateTime.now() } }
 
     FlosBackground(Modifier.fillMaxSize(), watermark = false) {
-        // The lotus big in the middle, about 7 % strong: seen, but never in the way of reading.
+        // The lotus big in the middle, about 14 % strong: clearly seen, still light enough to read over.
         LotusWatermark(Modifier.align(Alignment.Center))
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val cols = (maxWidth / 132.dp).toInt().coerceIn(3, 6)
@@ -113,8 +113,9 @@ fun HomeScreen(vm: PosViewModel, open: (Screen) -> Unit) {
                         Lotus(40.dp)
                         Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
-                            Text("Flos POS", fontSize = 26.sp, fontWeight = FontWeight.ExtraBold, color = FlosColors.LapisDeep)
-                            Text(settings.businessName, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                            Text("FLOS POS", fontSize = 26.sp, fontWeight = FontWeight.ExtraBold, color = FlosColors.LapisDeep, letterSpacing = 1.sp)
+                            // The till's name from the back office (e.g. "Pizza Fresca – hlavní"), else the business.
+                            Text(settings.boDeviceName.ifBlank { settings.businessName }, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                         }
                         Column(horizontalAlignment = Alignment.End) {
                             Text(now.format(DateTimeFormatter.ofPattern("H:mm")), fontSize = 22.sp, fontWeight = FontWeight.Bold, color = FlosColors.LapisDeep)
@@ -177,7 +178,7 @@ private fun LotusWatermark(modifier: Modifier) {
     BoxWithConstraints(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         val size = minOf(maxWidth, maxHeight) * 0.8f
         androidx.compose.foundation.Image(LotusIcon, contentDescription = null,
-            modifier = Modifier.size(size).alpha(if (dark) 0.06f else 0.07f))
+            modifier = Modifier.size(size).alpha(if (dark) 0.10f else 0.14f))
     }
 }
 
