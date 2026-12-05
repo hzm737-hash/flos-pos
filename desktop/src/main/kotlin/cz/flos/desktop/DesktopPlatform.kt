@@ -175,8 +175,8 @@ class DesktopPlatform(override val dataDir: File) : Platform {
     }.isSuccess
 
     @Composable
-    @Composable
     override fun BackHandler(enabled: Boolean, onBack: () -> Unit) {}
 
+    @Composable
     override fun rememberPrinterPermission(onGranted: () -> Unit): () -> Unit = onGranted
 }

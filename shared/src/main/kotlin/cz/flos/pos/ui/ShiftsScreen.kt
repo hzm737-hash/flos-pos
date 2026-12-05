@@ -221,8 +221,10 @@ private fun ShiftReportView(vm: PosViewModel, span: PosViewModel.ShiftSpan, onBa
                         c.openedAt?.let { Pair4(tr("Otevřeno"), it.format(f), tr("Počáteční stav"), c.float?.let { Money.format(it) } ?: "–") }
                         c.closedAt?.let { Pair4(tr("Uzavřeno"), it.format(f), tr("Spočítáno"), c.counted?.let { Money.format(it) } ?: "–") }
                             ?: Text(tr("Pokladna zatím není uzavřená."), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        if (c.counted != null && c.expected != null) TwoCol(tr("Rozdíl"), Money.format(c.counted - c.expected), bold = true,
-                            color = if (c.counted < c.expected) MaterialTheme.colorScheme.error else FlosColors.Success)
+                        val counted = c.counted
+                        val expected = c.expected
+                        if (counted != null && expected != null) TwoCol(tr("Rozdíl"), Money.format(counted - expected), bold = true,
+                            color = if (counted < expected) MaterialTheme.colorScheme.error else FlosColors.Success)
                     }
                 }
 
