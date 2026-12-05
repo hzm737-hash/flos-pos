@@ -12,9 +12,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.LocalParking
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -53,6 +56,10 @@ fun PaymentDialog(
     onMixed: ((List<cz.flos.core.PaymentPart>, Long?) -> Unit)? = null,
     /** Note of the open order being paid: a web order's QR payment keeps the variable symbol from its ticket. */
     orderNote: String? = null,
+    /** Variable symbol of a parked bill being paid (from its pre-bill). */
+    orderVs: String? = null,
+    /** When set, the dialog offers "Zaparkovat": the bill is kept unpaid with a pre-bill P-0001 (no receipt, no EET yet). */
+    onPark: (() -> Unit)? = null,
     onConfirm: (PaymentMethod, Long?) -> Unit,
 ) {
     val s by vm.settings.collectAsState()
@@ -76,9 +83,9 @@ fun PaymentDialog(
         cz.flos.core.PaymentPart(PaymentMethod.QR_TRANSFER, qrPart),
         cz.flos.core.PaymentPart(PaymentMethod.CASH, cashPart),
     ).filter { it.amount > 0 }
-    val mixedQr = remember(qrPart, orderNote) { if (restByQr && qrPart > 0) vm.preparePaymentQr(qrPart, orderNote) else null }
+    val mixedQr = remember(qrPart, orderNote) { if (restByQr && qrPart > 0) vm.preparePaymentQr(qrPart, orderNote, orderVs) else null }
     var given by remember { mutableStateOf("") }
-    val qr = remember(total, orderNote) { vm.preparePaymentQr(total, orderNote) }
+    val qr = remember(total, orderNote) { vm.preparePaymentQr(total, orderNote, orderVs) }
     LaunchedEffect(Unit) { vm.setForeignTransfer(false); vm.setPaidByHand(false) }
     val cashDue = Money.roundToCrowns(total)
     val givenHaler = Money.parse(given)
@@ -239,6 +246,14 @@ fun PaymentDialog(
                             }
                         }
                     }
+                }
+                if (onPark != null) {
+                    HorizontalDivider()
+                    androidx.compose.material3.OutlinedButton(onClick = onPark, modifier = Modifier.fillMaxWidth()) {
+                        Icon(Icons.Rounded.LocalParking, null)
+                        Text(tr(" Zaparkovat – předúčet, zaplatí později"))
+                    }
+                    Hint(tr("Vytiskne předúčet s číslem P a QR platbou. Účtenka a EET až po zaplacení v Zaparkovaných účtech."))
                 }
             }
         },

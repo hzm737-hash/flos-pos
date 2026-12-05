@@ -153,6 +153,21 @@ private val ARTICLES = listOf(
             "Choose the split payment and type the amount for each method (e.g. meal voucher + cash).",
             "For QR payment Flos shows a code for its part only.",
         ), Screen.SELL),
+    HelpArticle("parked", G_SELL_CS, G_SELL_EN, "Zaparkovat účet (předúčet s číslem P)", "Park a bill (pre-bill with a P number)",
+        listOf(
+            "V košíku klepněte na Zaplatit a dole zvolte Zaparkovat. Vytiskne se předúčet s číslem (např. P-0007) a QR platbou.",
+            "Účet zatím nemá účtenku a nic se neposílá do EET. Najdete ho na Domů → Zaparkované účty, i podle čísla z předúčtu.",
+            "Když host zaplatí, klepněte na Zaplaceno hotově, Zaplaceno QR nebo Jiná platba. Teprve teď vznikne účtenka s dalším číslem a odešle se do EET.",
+            "Zaplatí-li host QR kódem z předúčtu, Flos účet uzavře sám, jakmile platbu potvrdí banka.",
+            "Když host nezaplatí, zvolte Zrušit účet. Nevznikne účtenka ani záznam v EET, čísla účtenek zůstanou bez mezery.",
+        ),
+        listOf(
+            "In the cart tap Pay and choose Park at the bottom. A pre-bill with a number (e.g. P-0007) and a QR payment is printed.",
+            "The bill has no receipt yet and nothing goes to EET. Find it on Home → Parked bills, also by the number on the pre-bill.",
+            "When the guest pays, tap Paid in cash, Paid by QR or Other payment. Only now the receipt with the next number is made and sent to EET.",
+            "If the guest pays with the QR code on the pre-bill, Flos closes the bill by itself once the bank confirms the payment.",
+            "If the guest does not pay, choose Cancel bill. No receipt and no EET record are made, and receipt numbers have no gap.",
+        ), Screen.PARKED),
     HelpArticle("half", G_SELL_CS, G_SELL_EN, "Půl porce a pizza půl na půl", "Half portion and half & half pizza",
         listOf(
             "Půl porce: na prodeji zapněte tlačítko ½ porce a pak klepněte na produkt. Přidá se 0,5 kusu za poloviční cenu.",

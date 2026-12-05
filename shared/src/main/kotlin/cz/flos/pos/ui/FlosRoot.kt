@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BarChart
+import androidx.compose.material.icons.rounded.LocalParking
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.EventSeat
 import androidx.compose.material.icons.rounded.RequestQuote
@@ -84,6 +85,7 @@ enum class Screen(val label: String, val icon: ImageVector, val onPhoneBar: Bool
     ADVANCED("Pokročilé nastavení", Icons.Rounded.Tune, false),
     CASHBOX("Pokladna", Icons.Rounded.Payments, false),
     HELP("Nápověda", Icons.AutoMirrored.Rounded.HelpOutline, false),
+    PARKED("Zaparkované účty", Icons.Rounded.LocalParking, false),
 }
 
 /** Navigation icon with the number of unpaid orders on the Orders tab. */
@@ -133,7 +135,9 @@ private fun FlosRoot(vm: PosViewModel) {
     LaunchedEffect(Unit) { vm.messages.collect { snackbar.showSnackbar(it) } }
     val wide = isWide()
     val settings by vm.settings.collectAsState()
-    val openOrders by vm.openOrders.collectAsState()
+    val allOpen by vm.openOrders.collectAsState()
+    // The Orders badge counts unpaid orders; parked bills have their own tile.
+    val openOrders = remember(allOpen) { allOpen.filterNot { it.sale.isParked } }
     // Set before anything below is composed, and re-key the tree so every tr() call re-runs on a switch.
     I18n.language = settings.language
     key(settings.language) {
@@ -210,6 +214,7 @@ private fun FlosRoot(vm: PosViewModel) {
                 Screen.ADVANCED -> AdvancedScreen(vm)
                 Screen.CASHBOX -> CashboxScreen(vm, open = open)
                 Screen.HELP -> HelpScreen(open = open)
+                Screen.PARKED -> ParkedScreen(vm, onEdit = { open(Screen.SELL) })
             }
             }
         }

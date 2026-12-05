@@ -181,9 +181,13 @@ class BankSync(
         return BankCheck(0, confirmed, underpaid, 0, tips, paidOrders)
     }
 
-    /** An open delivery / pick-up order with this WEB number as its QR symbol, paid in full. */
+    /**
+     * An open delivery / pick-up order with this WEB number as its QR symbol, or a parked bill with this symbol
+     * on its pre-bill, paid in full.
+     */
     private suspend fun openOrderPaidBy(p: IncomingPayment, vs: String) = sales.openOrderList().firstOrNull { o ->
-        cz.flos.core.WebOrders.variableSymbol(o.sale.note)?.let(PaymentMatcher::normalizeVs) == vs && p.currency.equals("CZK", true) && p.amount >= o.sale.total
+        val symbol = if (o.sale.isParked) o.sale.variableSymbol else cz.flos.core.WebOrders.variableSymbol(o.sale.note)
+        symbol?.let(PaymentMatcher::normalizeVs) == vs && p.currency.equals("CZK", true) && p.amount >= o.sale.total
     }
 
     private suspend fun process(incoming: List<IncomingPayment>): BankCheck {

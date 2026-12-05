@@ -56,7 +56,9 @@ import java.util.Locale
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun OrdersScreen(vm: PosViewModel, onEdit: () -> Unit) {
-    val orders by vm.openOrders.collectAsState()
+    // Parked bills have their own screen (Zaparkované účty).
+    val all by vm.openOrders.collectAsState()
+    val orders = remember(all) { all.filterNot { it.sale.isParked } }
     var paying by remember { mutableStateOf<SaleWithItems?>(null) }
     var cancelling by remember { mutableStateOf<SaleWithItems?>(null) }
     var handing by remember { mutableStateOf<SaleWithItems?>(null) }
