@@ -229,7 +229,7 @@ private fun ProductDialog(
                 Text(tr("Varianty a přídavky"), style = MaterialTheme.typography.labelLarge)
                 OutlinedTextField(
                     options, { options = it }, minLines = 2, modifier = Modifier.fillMaxWidth(),
-                    placeholder = { Text("Velikost: Malá, Velká +40\nPřílohy*: Sýr +15, Slanina +25") },
+                    placeholder = { Text(tr("Velikost: Malá, Velká +40\nPřílohy*: Sýr +15, Slanina +25")) },
                     supportingText = {
                         val groups = cz.flos.core.ProductOptions.parse(options)
                         Text(if (options.isBlank()) tr("Každý řádek jedna skupina: název, dvojtečka a volby oddělené čárkou s příplatkem v Kč. Hvězdička za názvem = lze vybrat více (přídavky).")
@@ -239,7 +239,7 @@ private fun ProductDialog(
                 Text(tr("Ceny v jiných cenících"), style = MaterialTheme.typography.labelLarge)
                 OutlinedTextField(
                     prices, { prices = it }, minLines = 1, modifier = Modifier.fillMaxWidth(),
-                    placeholder = { Text("Rozvoz: 89\nZaměstnanci: 45") },
+                    placeholder = { Text(tr("Rozvoz: 89\nZaměstnanci: 45")) },
                     supportingText = {
                         val n = cz.flos.core.Pricing.parsePrices(prices).size
                         Text(if (prices.isBlank()) tr("Každý řádek jeden ceník: název, dvojtečka a cena v Kč. Ceník se vybere na prodeji nebo podle typu služby.")

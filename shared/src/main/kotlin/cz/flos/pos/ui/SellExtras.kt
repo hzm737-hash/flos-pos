@@ -218,7 +218,7 @@ internal fun ManualItemDialog(vatPayer: Boolean, onDismiss: () -> Unit, onAdd: (
     var priceText by remember { mutableStateOf("") }
     var vat by remember { mutableStateOf(if (vatPayer) VatRate.STANDARD else VatRate.ZERO) }
     val price = Money.parse(priceText)?.takeIf { it >= 0 }
-    val ok = name.isNotBlank() && price != null
+    val ok = price != null
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(tr("Ruční položka")) },
@@ -226,7 +226,7 @@ internal fun ManualItemDialog(vatPayer: Boolean, onDismiss: () -> Unit, onAdd: (
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(tr("Pro zboží, které není v seznamu produktů. Cenu zadáte sami."),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                OutlinedTextField(name, { name = it }, label = { Text(tr("Název")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(name, { name = it }, label = { Text(tr("Název (nepovinné)")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(
                     priceText, { priceText = it }, label = { Text(tr("Cena vč. DPH (Kč)")) }, singleLine = true,
                     isError = priceText.isNotBlank() && price == null,
@@ -242,7 +242,7 @@ internal fun ManualItemDialog(vatPayer: Boolean, onDismiss: () -> Unit, onAdd: (
                 }
             }
         },
-        confirmButton = { Button(onClick = { if (ok) onAdd(name, price!!, vat) }, enabled = ok) { Text(tr("Přidat")) } },
+        confirmButton = { Button(onClick = { if (ok) onAdd(name.trim().ifBlank { "Položka" }, price!!, vat) }, enabled = ok) { Text(tr("Přidat")) } },
         dismissButton = { TextButton(onClick = onDismiss) { Text(tr("Zrušit")) } },
     )
 }

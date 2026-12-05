@@ -83,6 +83,10 @@ dependencies {
     debugImplementation(libs.androidx.compose.ui.tooling)
 
     implementation(libs.androidx.work.runtime.ktx)
+    // "Je dostupná nová verze" in the Google Play build (in-app updates).
+    implementation(libs.play.app.update)
+    // Play's update library pulls an old Fragment; 1.3+ is needed for registerForActivityResult.
+    implementation(libs.androidx.fragment)
 
     implementation(libs.androidx.room.runtime)
     implementation(libs.androidx.room.ktx)

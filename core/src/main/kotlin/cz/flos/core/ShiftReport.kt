@@ -13,7 +13,20 @@ data class ShiftSale(
     val parts: List<PaymentPart> = emptyList(),
     val cancelled: Boolean = false,
     val items: List<ShiftItem> = emptyList(),
+    /** When the sale was paid (the hours chart); null = unknown. */
+    val at: LocalDateTime? = null,
+    /** A refund of an earlier receipt (its total is below zero). */
+    val refund: Boolean = false,
+    val cashier: String = "",
+    /** Service type: Na místě, S sebou, Rozvoz… */
+    val service: String = "",
 )
+
+/** Money put into or taken out of the drawer during the shift ([kind] = Vklad, Výběr, Počáteční stav). */
+data class ShiftCashMove(val at: LocalDateTime, val kind: String, val amount: Long, val note: String = "")
+
+/** Opening and closing of the cash box: change money at the start, cash counted at the end. */
+data class ShiftCash(val openedAt: LocalDateTime?, val float: Long?, val closedAt: LocalDateTime?, val counted: Long?, val expected: Long?)
 
 /**
  * The closing report of one shift (Uzávěrka podle směny): sales by document type, by payment method,
@@ -27,12 +40,31 @@ data class ShiftReport(
     val items: List<ItemRow>,
     val byCategory: List<Row>,
     val total: Long,
+    /** Sales per hour of the day, 24 values (hour 0 to 23). */
+    val byHour: List<Long> = List(24) { 0L },
+    /** VAT recapitulation: base, VAT and total per rate. */
+    val vat: List<VatLine> = emptyList(),
+    val receipts: Int = 0,
+    val cancelled: Row = Row("Storno", 0.0, 0),
+    val refunds: Row = Row("Refundace", 0.0, 0),
+    val byCashier: List<Row> = emptyList(),
+    val byService: List<Row> = emptyList(),
+    val cashMoves: List<ShiftCashMove> = emptyList(),
+    val cash: ShiftCash? = null,
 ) {
     data class Row(val label: String, val count: Double, val total: Long)
+
+    val base: Long get() = vat.sumOf { it.base }
+    val vatTotal: Long get() = vat.sumOf { it.vat }
+    /** Average receipt (refunds left out). */
+    val average: Long get() = if (receipts > 0) (total - refunds.total) / receipts else 0
     data class ItemRow(val name: String, val qty: Double, val storno: Double, val vat: VatRate, val total: Long)
 
     companion object {
-        fun of(from: LocalDateTime, to: LocalDateTime?, sales: List<ShiftSale>): ShiftReport {
+        fun of(
+            from: LocalDateTime, to: LocalDateTime?, sales: List<ShiftSale>,
+            cashMoves: List<ShiftCashMove> = emptyList(), cash: ShiftCash? = null,
+        ): ShiftReport {
             val live = sales.filter { !it.cancelled }
             val docs = live.groupBy { if (it.payment == PaymentMethod.INVOICE) "Faktura" else "Účtenka" }
                 .map { (k, v) -> Row("$k (CZK)", v.size.toDouble(), v.sumOf { it.total }) }.sortedByDescending { it.total }
@@ -51,8 +83,55 @@ data class ShiftReport(
             }.sortedWith(compareByDescending<ItemRow> { it.qty }.thenBy { it.name })
             val cats = live.flatMap { it.items }.groupBy { it.category.ifBlank { "Bez kategorie" } }
                 .map { (k, v) -> Row(k, Qty.norm(v.sumOf { it.qty }), v.sumOf { it.gross }) }.sortedByDescending { it.total }
-            return ShiftReport(from, to, docs, byPay, items, cats, live.sumOf { it.total })
+            val hours = LongArray(24)
+            live.forEach { sale -> sale.at?.let { hours[it.hour] += sale.total } }
+            val vat = live.flatMap { it.items }.groupBy { it.vat }
+                .map { (rate, l) -> Vat.split(l.sumOf { it.gross }, rate) }.filter { it.gross != 0L }.sortedByDescending { it.rate.percent }
+            val gone = sales.filter { it.cancelled }
+            val refunds = live.filter { it.refund }
+            fun rows(key: (ShiftSale) -> String, empty: String) = live.filter { !it.refund }.groupBy { key(it).ifBlank { empty } }
+                .map { (k, v) -> Row(k, v.size.toDouble(), v.sumOf { it.total }) }.sortedByDescending { it.total }
+            return ShiftReport(
+                from, to, docs, byPay, items, cats, live.sumOf { it.total },
+                byHour = hours.toList(), vat = vat, receipts = live.count { !it.refund },
+                cancelled = Row("Storno", gone.size.toDouble(), gone.sumOf { it.total }),
+                refunds = Row("Refundace", refunds.size.toDouble(), refunds.sumOf { it.total }),
+                byCashier = rows({ it.cashier }, "Bez obsluhy"), byService = rows({ it.service }, "Bez typu služby"),
+                cashMoves = cashMoves, cash = cash,
+            )
         }
+    }
+
+    /** The report as a table for Excel (semicolons, Czech decimal comma), section by section. */
+    fun csv(): String {
+        fun m(h: Long) = Money.format(h, "").replace(" ", "")
+        fun cell(raw: String): String {
+            // A text starting like a formula (=, +, -, @) is kept as text, so Excel never runs it.
+            val number = raw.replace(" ", "").replace("\u00a0", "").matches(Regex("-?[0-9]+([,.][0-9]+)?"))
+            val v = if (!number && raw.isNotEmpty() && raw[0] in "=+-@") "'$raw" else raw
+            return if (v.any { it == ';' || it == '"' || it == '\n' }) "\"" + v.replace("\"", "\"\"") + "\"" else v
+        }
+        val fmt = DateTimeFormatter.ofPattern("d.M.yyyy HH:mm")
+        val out = StringBuilder()
+        fun line(vararg c: String) { out.append(c.joinToString(";") { cell(it) }).append("\r\n") }
+        line("Přehled prodeje", from.format(fmt), to?.format(fmt) ?: "")
+        line(); line("Hodina", "Tržba")
+        byHour.forEachIndexed { h, v -> if (v != 0L) line("$h:00", m(v)) }
+        line(); line("Sazba DPH", "Základ", "DPH", "Celkem")
+        vat.forEach { line(it.rate.label, m(it.base), m(it.vat), m(it.gross)) }
+        line("Celkem", m(base), m(vatTotal), m(vat.sumOf { it.gross }))
+        fun rows(title: String, list: List<Row>) { line(); line(title, "Počet", "Celkem"); list.forEach { line(it.label, Qty.format(it.count), m(it.total)) } }
+        rows("Způsob platby", byPayment)
+        rows("Storno a refundace", listOf(cancelled, refunds))
+        line(); line("Položka", "Množství", "Storno", "DPH", "Celkem")
+        items.forEach { line(it.name, Qty.format(it.qty), Qty.format(it.storno), it.vat.label, m(it.total)) }
+        rows("Kategorie", byCategory)
+        rows("Obsluha", byCashier)
+        rows("Typ služby", byService)
+        line(); line("Pokladní pohyby", "Čas", "Částka", "Poznámka")
+        cashMoves.forEach { line(it.kind, it.at.format(fmt), m(it.amount), it.note) }
+        line(); line("CELKEM", m(total))
+        return out.toString()
     }
 
     /** The report on paper, in the same sections as on the screen. */
@@ -69,8 +148,25 @@ data class ShiftReport(
             add(ReceiptBlock.Line("UZÁVĚRKA SMĚNY", Align.CENTER, bold = true, large = true))
             add(ReceiptBlock.Line("Od: " + from.format(fmt)))
             add(ReceiptBlock.Line("Do: " + (to?.format(fmt) ?: "otevřená")))
+            cash?.let { c ->
+                add(ReceiptBlock.Separator)
+                add(ReceiptBlock.Line("Stavy pokladny", bold = true))
+                c.openedAt?.let { add(ReceiptBlock.Line(l.twoCol("Otevřeno " + it.format(fmt), c.float?.let { Money.format(it) } ?: ""))) }
+                c.closedAt?.let { add(ReceiptBlock.Line(l.twoCol("Uzavřeno " + it.format(fmt), c.counted?.let { Money.format(it) } ?: ""))) }
+            }
+            if (vat.isNotEmpty()) {
+                add(ReceiptBlock.Separator)
+                add(ReceiptBlock.Line("Prodej podle DPH", bold = true))
+                vat.forEach { v -> add(ReceiptBlock.Line(l.twoCol("${v.rate.label}  základ ${Money.format(v.base, "")}  DPH ${Money.format(v.vat, "")}", Money.format(v.gross)))) }
+            }
             addAll(section("Podle typu dokladu", byDocument))
             addAll(section("Podle způsobu platby", byPayment))
+            if (cancelled.count > 0 || refunds.count > 0) addAll(section("Storno a refundace", listOf(cancelled, refunds)))
+            if (cashMoves.isNotEmpty()) {
+                add(ReceiptBlock.Separator)
+                add(ReceiptBlock.Line("Pokladní pohyby", bold = true))
+                cashMoves.forEach { m -> add(ReceiptBlock.Line(l.twoCol(m.kind + (if (m.note.isNotBlank()) " – " + m.note else ""), Money.format(m.amount)))) }
+            }
             add(ReceiptBlock.Separator)
             add(ReceiptBlock.Line("Prodané položky", bold = true))
             items.forEach { i ->

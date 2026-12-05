@@ -137,6 +137,14 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
         _messages.tryEmit(tr("Položky účtenky %s jsou v košíku", sw.sale.number))
     }
 
+    private val _quickAmount = MutableStateFlow(false)
+    /** "Rychlý prodej" tapped on the home screen: the sell screen opens the amount dialog once. */
+    val quickAmount: StateFlow<Boolean> = _quickAmount.asStateFlow()
+    fun setQuickAmount(on: Boolean) { _quickAmount.value = on }
+
+    /** A newer version waiting in Google Play (only the Play build sets it). */
+    val storeUpdate = MutableStateFlow<StoreUpdate?>(null)
+
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val messages: SharedFlow<String> = _messages
 
@@ -2216,14 +2224,23 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
             cz.flos.core.ShiftSale(
                 total = sw.sale.received - sw.sale.tip, payment = sw.sale.paymentMethod ?: PaymentMethod.CASH,
                 parts = if (sw.sale.isMixed) sw.sale.parts else emptyList(), cancelled = sw.sale.cancelled,
+                at = LocalDateTime.ofInstant(Instant.ofEpochMilli(sw.sale.createdAt), zone), refund = sw.sale.isRefund,
+                cashier = sw.sale.cashier, service = sw.sale.serviceType.orEmpty(),
                 items = cart.items.map { i ->
                     cz.flos.core.ShiftItem(i.name, i.quantity, i.gross - i.discount, i.vatRate,
                         all[i.productId]?.categoryId?.let { cats[it]?.name }.orEmpty())
                 },
             )
         }
-        cz.flos.core.ShiftReport.of(LocalDateTime.ofInstant(Instant.ofEpochMilli(span.from), zone),
-            span.to?.let { LocalDateTime.ofInstant(Instant.ofEpochMilli(it), zone) }, rows)
+        fun time(t: Long) = LocalDateTime.ofInstant(Instant.ofEpochMilli(t), zone)
+        // Cash in / out of the period, and the cash box opening (change money) and closing (counted).
+        val moves = cashDao.between(span.from - 1, to + 1)
+        val cashMoves = moves.filter { it.cashKind != CashKind.CLOSE }
+            .map { cz.flos.core.ShiftCashMove(time(it.at), it.cashKind.label, if (it.cashKind == CashKind.OUT) -it.amount else it.amount, it.note) }
+        val float = moves.firstOrNull { it.cashKind == CashKind.FLOAT }
+        val close = moves.lastOrNull { it.cashKind == CashKind.CLOSE }
+        val cash = cz.flos.core.ShiftCash(time(float?.at ?: span.from), float?.amount, close?.let { time(it.at) }, close?.amount, close?.expected)
+        cz.flos.core.ShiftReport.of(time(span.from), span.to?.let { time(it) }, rows, cashMoves, cash)
     }
 
     fun printShiftReport(r: cz.flos.core.ShiftReport) {
