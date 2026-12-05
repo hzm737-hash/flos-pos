@@ -94,6 +94,13 @@ interface Platform {
     val appVersionCode: Int get() = 0
     val appVersionName: String get() = ""
 
+    /**
+     * Android: the system back gesture / button calls [onBack] while [enabled] (the screen opened last
+     * wins). Windows has no back gesture: nothing happens.
+     */
+    @Composable
+    fun BackHandler(enabled: Boolean, onBack: () -> Unit)
+
     /** Which app builds from the back office fit this till ("android"); null when updates come another way (Google Play, Windows). */
     val updatePlatform: String? get() = null
 }

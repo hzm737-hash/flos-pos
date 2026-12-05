@@ -1,5 +1,5 @@
 === Název aplikace (max 30 znaků) ===
-Flos – pokladna
+Flos POS
 
 === Krátký popis (max 80 znaků) ===
 Pokladna pro kavárny, restaurace a obchody. Zdarma, česky, s EET a QR platbou.

@@ -29,6 +29,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var vm: PosViewModel
     private var presentation: Presentation? = null
     private var displayWanted = false
+    private var playUpdates: PlayUpdates? = null
 
     private val displayListener = object : DisplayManager.DisplayListener {
         override fun onDisplayAdded(displayId: Int) = updateCustomerDisplay()
@@ -42,6 +43,8 @@ class MainActivity : ComponentActivity() {
         val container = (application as FlosApp).container
         vm = ViewModelProvider(this, viewModelFactory { initializer { PosViewModel(container) } })[PosViewModel::class.java]
         setContent { FlosScreen(vm) }
+        // The Google Play build asks Play for a newer version (the GitHub build uses the back office).
+        if (BuildConfig.PLAY_STORE) playUpdates = PlayUpdates(this) { vm.storeUpdate.value = it }
 
         // Keeps checking for orders with the screen off when switched on (started while the app is on screen).
         lifecycleScope.launch {
@@ -63,11 +66,17 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         // Closed for good (not just turned): nothing fetches orders any more, so the watching stops too.
+        playUpdates?.close()
         if (isFinishing) {
             cz.flos.pos.orders.OrderWatchService.update(this, false)
             cz.flos.pos.orders.OrderAlarm.stop(this)
         }
         super.onDestroy()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        playUpdates?.check()
     }
 
     override fun onStart() {

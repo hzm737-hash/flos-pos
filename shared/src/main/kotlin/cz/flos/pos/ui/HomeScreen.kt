@@ -1,6 +1,22 @@
 package cz.flos.pos.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.material3.Badge
+import androidx.compose.material.icons.rounded.Calculate
+import androidx.compose.material.icons.rounded.PieChart
+import androidx.compose.material.icons.rounded.Payments
+import androidx.compose.material.icons.rounded.Insights
+import androidx.compose.material.icons.rounded.QueryStats
+import androidx.compose.material.icons.rounded.RequestQuote
+import androidx.compose.material.icons.rounded.Badge
+import androidx.compose.material.icons.rounded.TableView
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Lightbulb
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -67,99 +83,130 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 /** A tile of the home screen: what it opens, its icon and colour. */
-private data class HomeTile(val label: String, val icon: ImageVector, val color: Color, val screen: Screen)
+private data class HomeTile(val label: String, val icon: ImageVector, val color: Color, val screen: Screen, val note: String? = null)
 
 /**
- * The till's home: "Flos" with the lotus, two big cards to sell (quick sale, tables), the shift card with
- * open / close, who works today, and big friendly tiles for everything else. Calm cream background with
- * a faint food pattern and the lotus watermark.
+ * The till's home: the business and the time, a warning only when EET needs attention, three big
+ * cards to start selling, then every other screen as a big icon with its name. The Flos lotus is drawn
+ * large and very light behind everything.
  */
 @Composable
 fun HomeScreen(vm: PosViewModel, open: (Screen) -> Unit) {
     val settings by vm.settings.collectAsState()
     val cash by vm.cashState.collectAsState()
-    val schedule by vm.schedule.collectAsState()
     val openOrders by vm.openOrders.collectAsState()
-    var shiftDialog by remember { mutableStateOf<Boolean?>(null) } // true = open, false = close
     var now by remember { mutableStateOf(LocalDateTime.now()) }
     LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(30_000); now = LocalDateTime.now() } }
-    val wide = isWide()
 
-    FlosBackground(Modifier.fillMaxSize()) {
-        Column(
-            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 16.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Column(Modifier.widthIn(max = 980.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                // Header: lotus, Flos, the business and the time.
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Lotus(44.dp)
-                    Spacer(Modifier.width(10.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text("Flos", fontSize = 30.sp, fontWeight = FontWeight.ExtraBold, color = FlosColors.LapisDeep)
-                        Text(settings.businessName, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    Column(horizontalAlignment = Alignment.End) {
-                        Text(now.format(DateTimeFormatter.ofPattern("H:mm")), fontSize = 24.sp, fontWeight = FontWeight.Bold, color = FlosColors.LapisDeep)
-                        Text(dayName(now.toLocalDate()), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-
-                // The two ways to sell.
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    BigCard(tr("Rychlý prodej"), tr("Účtenka hned"), Icons.Rounded.PointOfSale, FlosColors.Lapis, Modifier.weight(1f)) { open(Screen.SELL) }
-                    BigCard(tr("Stoly"), tr("Účty u stolů"), Icons.Rounded.TableRestaurant, FlosColors.Turquoise, Modifier.weight(1f)) { open(Screen.TABLES) }
-                }
-
-                // The shift: open since when, cash in the drawer, open / close.
-                ShiftCard(cash.expected, cash.since, cash.float, onOpen = { shiftDialog = true }, onClose = { shiftDialog = false },
-                    onList = { open(Screen.SHIFTS) })
-
-                // Who works today, from the rota.
-                val today = schedule.on(now.toLocalDate())
-                Surface(shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f), shadowElevation = 1.dp,
-                    onClick = { open(Screen.SCHEDULE) }) {
-                    Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                        IconBadge(Icons.Rounded.CalendarMonth, FlosColors.Plum, 40.dp)
-                        Spacer(Modifier.width(12.dp))
+    FlosBackground(Modifier.fillMaxSize(), watermark = false) {
+        // The lotus big in the middle, about 7 % strong: seen, but never in the way of reading.
+        LotusWatermark(Modifier.align(Alignment.Center))
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val cols = (maxWidth / 132.dp).toInt().coerceIn(3, 6)
+            Column(
+                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 14.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Column(Modifier.widthIn(max = 980.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    // Header: lotus, Flos, the business and the time.
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Lotus(40.dp)
+                        Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
-                            Text(tr("Dnes pracují"), fontWeight = FontWeight.Bold)
-                            Text(if (today.isEmpty()) tr("Rozpis na dnes je prázdný – klepněte a doplňte.")
-                                else today.joinToString("   ") { "${it.staff} ${it.from}–${it.to}" },
-                                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("Flos POS", fontSize = 26.sp, fontWeight = FontWeight.ExtraBold, color = FlosColors.LapisDeep)
+                            Text(settings.businessName, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                        }
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text(now.format(DateTimeFormatter.ofPattern("H:mm")), fontSize = 22.sp, fontWeight = FontWeight.Bold, color = FlosColors.LapisDeep)
+                            Text(dayName(now.toLocalDate()), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
-                }
 
-                // Everything else as big tiles.
-                val tiles = listOf(
-                    HomeTile(tr("Ceník"), Icons.Rounded.Sell, FlosColors.GoldDeep, Screen.PRODUCTS),
-                    HomeTile(tr("Historie účtenek"), Icons.Rounded.ReceiptLong, FlosColors.Sky, Screen.HISTORY),
-                    HomeTile(tr("Objednávky") + if (openOrders.isNotEmpty()) " (${openOrders.size})" else "", Icons.Rounded.DeliveryDining, FlosColors.Tomato, Screen.ORDERS),
-                    HomeTile(tr("Uzávěrky směn"), Icons.Rounded.History, FlosColors.Lapis, Screen.SHIFTS),
-                    HomeTile(tr("Přehledy"), Icons.Rounded.BarChart, FlosColors.Turquoise, Screen.STATS),
-                    HomeTile(tr("Rozpis směn"), Icons.Rounded.CalendarMonth, FlosColors.Plum, Screen.SCHEDULE),
-                    HomeTile(tr("Rezervace"), Icons.Rounded.EventSeat, FlosColors.Basil, Screen.RESERVATIONS),
-                    HomeTile(tr("Zákazníci"), Icons.Rounded.Groups, FlosColors.Sky, Screen.CUSTOMERS),
-                    HomeTile(tr("Kuchyně"), Icons.Rounded.SoupKitchen, FlosColors.Tomato, Screen.KITCHEN),
-                    HomeTile(tr("Nastavení"), Icons.Rounded.Settings, FlosColors.LapisDeep, Screen.SETTINGS),
-                )
-                val cols = if (wide) 4 else 2
-                tiles.chunked(cols).forEach { row ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        row.forEach { t -> Tile(t, Modifier.weight(1f)) { open(t.screen) } }
-                        repeat(cols - row.size) { Spacer(Modifier.weight(1f)) }
+                    EetProblemBanner(vm) { open(Screen.SETTINGS) }
+
+                    // Three ways to start selling.
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        BigCard(tr("Prodej"), tr("Dlaždice produktů"), Icons.Rounded.PointOfSale, FlosColors.Lapis, Modifier.weight(1f)) { open(Screen.SELL) }
+                        BigCard(tr("Rychlý prodej"), tr("Zadat částku"), Icons.Rounded.Calculate, FlosColors.Tomato, Modifier.weight(1f)) {
+                            vm.setQuickAmount(true); open(Screen.SELL)
+                        }
+                        BigCard(tr("Stoly"), tr("Účty u stolů"), Icons.Rounded.TableRestaurant, FlosColors.Turquoise, Modifier.weight(1f)) { open(Screen.TABLES) }
                     }
+
+                    // Everything else as big icons with their names.
+                    val shiftOpen = cash.isOpen
+                    val tiles = listOf(
+                        HomeTile(tr("Pokladna"), Icons.Rounded.Payments, FlosColors.GoldDeep, Screen.CASHBOX,
+                            if (shiftOpen) Money.format(cash.expected) else tr("Zavřená")),
+                        HomeTile(tr("Historie účtenek"), Icons.Rounded.ReceiptLong, FlosColors.Sky, Screen.HISTORY),
+                        HomeTile(tr("Ceník"), Icons.Rounded.Sell, FlosColors.Tomato, Screen.PRODUCTS),
+                        HomeTile(tr("Přehledy"), Icons.Rounded.PieChart, FlosColors.Turquoise, Screen.SHIFTS),
+                        HomeTile(tr("Objednávky"), Icons.Rounded.DeliveryDining, FlosColors.Tomato, Screen.ORDERS,
+                            if (openOrders.isNotEmpty()) "${openOrders.size}" else null),
+                        HomeTile(tr("Denní uzávěrka"), Icons.Rounded.Insights, FlosColors.Lapis, Screen.REPORT),
+                        HomeTile(tr("Statistiky"), Icons.Rounded.BarChart, FlosColors.Plum, Screen.STATS),
+                        HomeTile(tr("Statistiky účtenek"), Icons.Rounded.QueryStats, FlosColors.Sky, Screen.RECEIPT_STATS),
+                        HomeTile(tr("Kuchyně"), Icons.Rounded.SoupKitchen, FlosColors.Tomato, Screen.KITCHEN),
+                        HomeTile(tr("Rezervace"), Icons.Rounded.EventSeat, FlosColors.Basil, Screen.RESERVATIONS),
+                        HomeTile(tr("Zákazníci"), Icons.Rounded.Groups, FlosColors.Sky, Screen.CUSTOMERS),
+                        HomeTile(tr("Nabídky a zakázky"), Icons.Rounded.RequestQuote, FlosColors.GoldDeep, Screen.DOCUMENTS),
+                        HomeTile(tr("Obsluha"), Icons.Rounded.Badge, FlosColors.Lapis, Screen.WAITERS),
+                        HomeTile(tr("Rozpis směn"), Icons.Rounded.CalendarMonth, FlosColors.Plum, Screen.SCHEDULE),
+                        HomeTile(tr("Excel a štítky"), Icons.Rounded.TableView, FlosColors.Basil, Screen.PRODUCT_TOOLS),
+                        HomeTile(tr("Nastavení"), Icons.Rounded.Settings, FlosColors.LapisDeep, Screen.SETTINGS),
+                        HomeTile(tr("Pokročilé nastavení"), Icons.Rounded.Tune, FlosColors.Turquoise, Screen.ADVANCED),
+                        HomeTile(tr("Nápověda"), Icons.Rounded.Lightbulb, FlosColors.Gold, Screen.HELP),
+                    )
+                    tiles.chunked(cols).forEach { row ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            row.forEach { t -> Tile(t, Modifier.weight(1f)) { open(t.screen) } }
+                            repeat(cols - row.size) { Spacer(Modifier.weight(1f)) }
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
                 }
-                Spacer(Modifier.height(8.dp))
             }
         }
     }
+}
 
-    shiftDialog?.let { opening ->
-        ShiftDialog(opening, cash.expected, onDismiss = { shiftDialog = null }) { amount, leave ->
-            if (opening) vm.openShift(amount) else vm.closeShift(amount, leave)
-            shiftDialog = null
+/** The lotus watermark of the home screen. */
+@Composable
+private fun LotusWatermark(modifier: Modifier) {
+    val dark = androidx.compose.foundation.isSystemInDarkTheme()
+    BoxWithConstraints(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        val size = minOf(maxWidth, maxHeight) * 0.8f
+        androidx.compose.foundation.Image(LotusIcon, contentDescription = null,
+            modifier = Modifier.size(size).alpha(if (dark) 0.06f else 0.07f))
+    }
+}
+
+/**
+ * Shown only when EET is switched on and something is wrong: no certificate, a wrong password or an
+ * expired certificate. "Nastavit" opens the settings.
+ */
+@Composable
+private fun EetProblemBanner(vm: PosViewModel, onSetup: () -> Unit) {
+    val settings by vm.settings.collectAsState()
+    if (!settings.eetEnabled) return
+    val problem = remember(settings.eetCertPassword) {
+        val cert = runCatching { vm.eet.certificate() }.getOrNull()
+        when {
+            !vm.eet.hasCertificate() -> tr("Pokladna zatím nemá aktivní certifikát EET.")
+            cert == null -> tr("Certifikát EET nejde otevřít – heslo nesouhlasí.")
+            !cert.isValidAt() -> tr("Certifikát EET už neplatí. Nahrajte nový.")
+            else -> null
+        }
+    } ?: return
+    Surface(shape = RoundedCornerShape(18.dp), color = FlosColors.Gold.copy(alpha = 0.28f)) {
+        Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Rounded.Info, null, tint = FlosColors.GoldDeep)
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text("EET", fontWeight = FontWeight.Bold)
+                Text(problem, style = MaterialTheme.typography.bodyMedium)
+            }
+            TextButton(onClick = onSetup) { Text(tr("Nastavit"), fontWeight = FontWeight.Bold) }
         }
     }
 }
@@ -169,97 +216,36 @@ private fun dayName(d: LocalDate): String =
 
 @Composable
 private fun BigCard(title: String, sub: String, icon: ImageVector, color: Color, modifier: Modifier, onClick: () -> Unit) {
-    Surface(shape = RoundedCornerShape(26.dp), color = color, shadowElevation = 3.dp, onClick = onClick, modifier = modifier.height(118.dp)) {
+    Surface(shape = RoundedCornerShape(24.dp), color = color, shadowElevation = 3.dp, onClick = onClick, modifier = modifier.height(112.dp)) {
         Box(Modifier.fillMaxSize().background(Brushes.soft(color))) {
-            Column(Modifier.padding(18.dp).fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
-                Box(Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).background(Color.White.copy(alpha = 0.2f)), contentAlignment = Alignment.Center) {
-                    Icon(icon, null, tint = Color.White, modifier = Modifier.size(28.dp))
+            Column(Modifier.padding(14.dp).fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
+                Box(Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(Color.White.copy(alpha = 0.2f)), contentAlignment = Alignment.Center) {
+                    Icon(icon, null, tint = Color.White, modifier = Modifier.size(26.dp))
                 }
                 Column {
-                    Text(title, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                    Text(sub, color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.labelMedium)
+                    Text(title, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(sub, color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
     }
 }
 
+/** A big icon with its name under it, on the background itself (no card), so the lotus shows through. */
 @Composable
 private fun Tile(t: HomeTile, modifier: Modifier, onClick: () -> Unit) {
-    Surface(shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f), shadowElevation = 1.dp,
-        onClick = onClick, modifier = modifier.height(122.dp)) {
-        Column(Modifier.fillMaxSize().padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-            IconBadge(t.icon, t.color, 56.dp)
-            Spacer(Modifier.height(10.dp))
-            Text(t.label, textAlign = TextAlign.Center, fontWeight = FontWeight.SemiBold, maxLines = 2, style = MaterialTheme.typography.bodyMedium)
+    Column(
+        modifier.clip(RoundedCornerShape(18.dp)).clickable(onClick = onClick).padding(vertical = 10.dp, horizontal = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box {
+            IconBadge(t.icon, t.color, 60.dp)
+            if (t.note != null && t.screen == Screen.ORDERS) Badge(Modifier.align(Alignment.TopEnd)) { Text(t.note) }
         }
+        Spacer(Modifier.height(8.dp))
+        Text(t.label, textAlign = TextAlign.Center, fontWeight = FontWeight.SemiBold, maxLines = 2, minLines = 2,
+            style = MaterialTheme.typography.bodyMedium, overflow = TextOverflow.Ellipsis)
+        if (t.note != null && t.screen != Screen.ORDERS)
+            Text(t.note, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
     }
-}
-
-@Composable
-private fun ShiftCard(expected: Long, since: Long, float: Long, onOpen: () -> Unit, onClose: () -> Unit, onList: () -> Unit) {
-    val fmt = DateTimeFormatter.ofPattern("d. M. H:mm")
-    Surface(shape = RoundedCornerShape(22.dp), color = FlosColors.Gold.copy(alpha = 0.18f), shadowElevation = 0.dp) {
-        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconBadge(Icons.Rounded.LockClock, FlosColors.GoldDeep, 44.dp)
-                Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(tr("Směna"), fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                    Text(
-                        if (since > 0) tr("Od poslední uzávěrky %s", Instant.ofEpochMilli(since).atZone(ZoneId.systemDefault()).format(fmt))
-                        else tr("Zatím žádná uzávěrka"),
-                        style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Column(horizontalAlignment = Alignment.End) {
-                    Text(tr("V pokladně"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(Money.format(expected), fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                FilledTonalButton(onClick = onOpen, modifier = Modifier.weight(1f).height(52.dp), shape = RoundedCornerShape(16.dp)) {
-                    Icon(Icons.Rounded.LockOpen, null); Text("  " + tr("Otevřít směnu"), fontWeight = FontWeight.Bold)
-                }
-                Button(onClick = onClose, modifier = Modifier.weight(1f).height(52.dp), shape = RoundedCornerShape(16.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = FlosColors.LapisDeep)) {
-                    Icon(Icons.Rounded.Lock, null); Text("  " + tr("Uzavřít směnu"), fontWeight = FontWeight.Bold)
-                }
-            }
-            if (float > 0) Text(tr("Počáteční stav") + ": " + Money.format(float), style = MaterialTheme.typography.labelMedium)
-            TextButton(onClick = onList) { Text(tr("Všechny uzávěrky směn →")) }
-        }
-    }
-}
-
-/** Open: the change money put in. Close: the cash counted and what stays for the next shift. */
-@Composable
-private fun ShiftDialog(opening: Boolean, expected: Long, onDismiss: () -> Unit, onConfirm: (Long, Long) -> Unit) {
-    var amount by remember { mutableStateOf("") }
-    var leave by remember { mutableStateOf("") }
-    val parsed = Money.parse(amount)
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(if (opening) tr("Otevřít směnu") else tr("Uzavřít směnu")) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (!opening) Text(tr("Očekáváno v pokladně") + ": " + Money.format(expected), fontWeight = FontWeight.Bold)
-                OutlinedTextField(amount, { amount = it }, singleLine = true,
-                    label = { Text(if (opening) tr("Počáteční stav – drobné v pokladně (Kč)") else tr("Spočítaná hotovost (Kč)")) },
-                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal))
-                if (!opening) {
-                    parsed?.let { Text(tr("Rozdíl") + ": " + Money.format(it - expected)) }
-                    OutlinedTextField(leave, { leave = it }, singleLine = true, label = { Text(tr("Nechat v pokladně na další směnu (Kč)")) },
-                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal))
-                    Text(tr("Vytiskne se uzávěrka směny."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-        },
-        confirmButton = {
-            Button(enabled = parsed != null && (parsed > 0 || !opening), onClick = { onConfirm(parsed ?: 0, Money.parse(leave) ?: 0) }) {
-                Text(if (opening) tr("Otevřít") else tr("Uzavřít"))
-            }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(tr("Zrušit")) } },
-    )
 }

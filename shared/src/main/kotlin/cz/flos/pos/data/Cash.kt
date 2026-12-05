@@ -54,6 +54,10 @@ interface CashDao {
     @Query("SELECT * FROM cash_movements WHERE kind = 'CLOSE' ORDER BY at")
     suspend fun allCloses(): List<CashMovementEntity>
 
+    /** Every movement in a period (Přehledy: Pokladní pohyby, Stavy pokladny), oldest first. */
+    @Query("SELECT * FROM cash_movements WHERE at >= :from AND at < :to ORDER BY at")
+    suspend fun between(from: Long, to: Long): List<CashMovementEntity>
+
     /** Change money put in at the start of a shift ("Otevřít směnu"), oldest first. */
     @Query("SELECT * FROM cash_movements WHERE kind = 'FLOAT' AND at > :since ORDER BY at LIMIT 1")
     suspend fun firstFloatAfter(since: Long): CashMovementEntity?
@@ -69,4 +73,7 @@ data class CashState(
     val cashOut: Long,
 ) {
     val expected: Long get() = float + sales - refunds + cashIn - cashOut
+
+    /** The cash box is open: change money was put in, or something happened since the last close. */
+    val isOpen: Boolean get() = float > 0 || sales > 0 || refunds > 0 || cashIn > 0 || cashOut > 0
 }

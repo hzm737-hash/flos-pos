@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BarChart
@@ -17,11 +18,10 @@ import androidx.compose.material.icons.rounded.SoupKitchen
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.rounded.DeliveryDining
-import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material.icons.rounded.Payments
+import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.TableRestaurant
 import androidx.compose.foundation.layout.Box
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material.icons.rounded.Insights
 import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.PointOfSale
@@ -68,7 +68,7 @@ enum class Screen(val label: String, val icon: ImageVector, val onPhoneBar: Bool
     TABLES("Stoly", Icons.Rounded.TableRestaurant, true),
     ORDERS("Objednávky", Icons.Rounded.DeliveryDining, true),
     HISTORY("Účtenky", Icons.Rounded.ReceiptLong, false),
-    SHIFTS("Uzávěrky směn", Icons.Rounded.History, false),
+    SHIFTS("Přehledy", Icons.Rounded.History, false),
     SCHEDULE("Rozpis směn", Icons.Rounded.CalendarMonth, false),
     PRODUCTS("Produkty", Icons.Rounded.Inventory2, false),
     REPORT("Uzávěrka", Icons.Rounded.Insights, false),
@@ -82,6 +82,8 @@ enum class Screen(val label: String, val icon: ImageVector, val onPhoneBar: Bool
     PRODUCT_TOOLS("Excel a štítky", Icons.Rounded.TableView, false),
     SETTINGS("Nastavení", Icons.Rounded.Settings, false),
     ADVANCED("Pokročilé nastavení", Icons.Rounded.Tune, false),
+    CASHBOX("Pokladna", Icons.Rounded.Payments, false),
+    HELP("Nápověda", Icons.AutoMirrored.Rounded.HelpOutline, false),
 }
 
 /** Navigation icon with the number of unpaid orders on the Orders tab. */
@@ -113,6 +115,20 @@ fun FlosScreen(vm: PosViewModel) {
 @Composable
 private fun FlosRoot(vm: PosViewModel) {
     var screen by rememberSaveable { mutableStateOf(if (vm.settings.value.startOnHome) Screen.HOME else Screen.SELL) }
+    // Where "back" goes: the screens opened before this one (names, so it survives turning the tablet).
+    var backStack by rememberSaveable { mutableStateOf(listOf<String>()) }
+    /** Opens [s] from another screen; back returns there. */
+    val open: (Screen) -> Unit = { s -> if (s != screen) { backStack = (backStack + screen.name).takeLast(20); screen = s } }
+    /** A tab of the bottom bar: a fresh start, back leads to the home screen. */
+    val tab: (Screen) -> Unit = { s -> backStack = if (s == Screen.HOME) emptyList() else listOf(Screen.HOME.name); screen = s }
+    val canGoBack = backStack.isNotEmpty() || screen != Screen.HOME
+    val goBack: () -> Unit = {
+        val prev = backStack.lastOrNull()?.let { n -> Screen.entries.firstOrNull { it.name == n } }
+        backStack = backStack.dropLast(1)
+        screen = prev ?: Screen.HOME
+    }
+    // The system back gesture / button goes to the previous screen instead of leaving the app.
+    LocalPlatform.current.BackHandler(enabled = canGoBack, onBack = goBack)
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(Unit) { vm.messages.collect { snackbar.showSnackbar(it) } }
     val wide = isWide()
@@ -125,37 +141,16 @@ private fun FlosRoot(vm: PosViewModel) {
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
         bottomBar = {
-            // A phone has room for five items: the four used most, and "More" for the rest.
+            // The four screens used most; everything else is a tile on the home screen.
             if (!wide) NavigationBar {
                 Screen.entries.filter { it.onPhoneBar }.forEach { s ->
                     NavigationBarItem(
-                        selected = screen == s,
-                        onClick = { screen = s },
+                        selected = screen == s || (s == Screen.HOME && !screen.onPhoneBar),
+                        onClick = { tab(s) },
                         icon = { NavIcon(s, openOrders.size) },
                         label = { Text(tr(s.label), maxLines = 1) },
                     )
                 }
-                var more by remember { mutableStateOf(false) }
-                val inMore = !screen.onPhoneBar
-                NavigationBarItem(
-                    selected = inMore,
-                    onClick = { more = true },
-                    icon = {
-                        Box {
-                            Icon(if (inMore) screen.icon else Icons.Rounded.MoreHoriz, contentDescription = null)
-                            DropdownMenu(expanded = more, onDismissRequest = { more = false }) {
-                                Screen.entries.filter { !it.onPhoneBar }.forEach { s ->
-                                    DropdownMenuItem(
-                                        text = { Text(tr(s.label)) },
-                                        leadingIcon = { Icon(s.icon, contentDescription = null) },
-                                        onClick = { screen = s; more = false },
-                                    )
-                                }
-                            }
-                        }
-                    },
-                    label = { Text(if (inMore) tr(screen.label) else tr("Více"), maxLines = 1) },
-                )
             }
         },
     ) { padding ->
@@ -165,17 +160,18 @@ private fun FlosRoot(vm: PosViewModel) {
             LinearProgressIndicator(Modifier.fillMaxWidth())
             Text(text, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp))
         }
+        // A new version in Google Play (Play build only).
+        StoreUpdateBanner(vm)
         // Orders from the tables and the website: ringing, taken now or not, and "stop orders".
         OrderControlBar(vm)
         // A bank payment that just arrived: big and green, on every screen.
         PaymentArrivedBanner(vm)
         Row(Modifier.fillMaxSize()) {
-            // Ten screens do not fit the height of a landscape tablet, so the rail scrolls.
             if (wide) NavigationRail(Modifier.verticalScroll(rememberScrollState())) {
-                Screen.entries.forEach { s ->
+                Screen.entries.filter { it.onPhoneBar }.forEach { s ->
                     NavigationRailItem(
-                        selected = screen == s,
-                        onClick = { screen = s },
+                        selected = screen == s || (s == Screen.HOME && !screen.onPhoneBar),
+                        onClick = { tab(s) },
                         icon = { NavIcon(s, openOrders.size) },
                         label = { Text(tr(s.label)) },
                     )
@@ -189,27 +185,32 @@ private fun FlosRoot(vm: PosViewModel) {
                 Screen.DOCUMENTS -> cz.flos.core.Permission.DOCUMENTS
                 else -> null
             }
+            // Swipe in from the left edge = back (also where the system has no back gesture, e.g. Windows).
+            Box(Modifier.weight(1f).fillMaxHeight().edgeSwipeBack(enabled = canGoBack, onBack = goBack)) {
             if (needs != null && settings.permissions.isNotEmpty() && !vm.can(needs)) NoPermission(tr(needs.label)) else
             when (screen) {
-                Screen.HOME -> HomeScreen(vm, open = { screen = it })
+                Screen.HOME -> HomeScreen(vm, open = open)
                 Screen.SELL -> SellScreen(vm)
                 Screen.SHIFTS -> ShiftsScreen(vm)
                 Screen.SCHEDULE -> ScheduleScreen(vm)
-                Screen.TABLES -> TablesScreen(vm, onOpen = { screen = Screen.SELL })
+                Screen.TABLES -> TablesScreen(vm, onOpen = { open(Screen.SELL) })
                 Screen.STATS -> StatsScreen(vm)
                 Screen.RECEIPT_STATS -> ReceiptStatsScreen(vm)
-                Screen.ORDERS -> OrdersScreen(vm, onEdit = { screen = Screen.SELL })
+                Screen.ORDERS -> OrdersScreen(vm, onEdit = { open(Screen.SELL) })
                 Screen.PRODUCTS -> ProductsScreen(vm)
-                Screen.HISTORY -> HistoryScreen(vm, onEditOrder = { screen = Screen.SELL })
+                Screen.HISTORY -> HistoryScreen(vm, onEditOrder = { open(Screen.SELL) })
                 Screen.REPORT -> ReportScreen(vm)
                 Screen.SETTINGS -> SettingsScreen(vm)
                 Screen.KITCHEN -> KitchenScreen(vm)
                 Screen.CUSTOMERS -> CustomersScreen(vm)
-                Screen.RESERVATIONS -> ReservationsScreen(vm, onSeat = { screen = Screen.SELL })
-                Screen.DOCUMENTS -> DocumentsScreen(vm, onSell = { screen = Screen.SELL })
+                Screen.RESERVATIONS -> ReservationsScreen(vm, onSeat = { open(Screen.SELL) })
+                Screen.DOCUMENTS -> DocumentsScreen(vm, onSell = { open(Screen.SELL) })
                 Screen.WAITERS -> WaitersScreen(vm)
                 Screen.PRODUCT_TOOLS -> ProductToolsScreen(vm)
                 Screen.ADVANCED -> AdvancedScreen(vm)
+                Screen.CASHBOX -> CashboxScreen(vm, open = open)
+                Screen.HELP -> HelpScreen(open = open)
+            }
             }
         }
         }

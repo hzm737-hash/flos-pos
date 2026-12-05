@@ -83,6 +83,8 @@ dependencies {
     debugImplementation(libs.androidx.compose.ui.tooling)
 
     implementation(libs.androidx.work.runtime.ktx)
+    // "Je dostupná nová verze" in the Google Play build (in-app updates).
+    implementation(libs.play.app.update)
 
     implementation(libs.androidx.room.runtime)
     implementation(libs.androidx.room.ktx)

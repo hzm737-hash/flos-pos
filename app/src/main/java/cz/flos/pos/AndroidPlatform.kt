@@ -161,6 +161,9 @@ class AndroidPlatform(private val context: Context) : Platform {
     }.isSuccess
 
     @Composable
+    @Composable
+    override fun BackHandler(enabled: Boolean, onBack: () -> Unit) = androidx.activity.compose.BackHandler(enabled, onBack)
+
     override fun rememberPrinterPermission(onGranted: () -> Unit): () -> Unit {
         // Both "Nearby devices" permissions in one prompt; the printer is usable as soon as "connect" is allowed.
         val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->

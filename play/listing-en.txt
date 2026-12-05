@@ -1,5 +1,5 @@
 === App name (max 30 characters) ===
-Flos – POS till
+Flos POS
 
 === Short description (max 80 characters) ===
 Free POS for cafés, restaurants and shops. Czech EET, QR payments, printers.

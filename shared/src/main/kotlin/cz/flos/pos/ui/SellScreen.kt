@@ -1,6 +1,8 @@
 package cz.flos.pos.ui
 
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -111,6 +113,8 @@ fun SellScreen(vm: PosViewModel) {
     // "Zaplatit hned" in the weight dialog: straight to the payment.
     androidx.compose.runtime.LaunchedEffect(Unit) { vm.payRequests.collect { if (vm.cart.value.items.isNotEmpty()) paying = true } }
 
+    // Back from the cart on a phone returns to the products, not to the previous screen.
+    InnerBack(enabled = showCartOnPhone && !isWide()) { showCartOnPhone = false }
     if (isWide()) {
         Row(Modifier.fillMaxSize()) {
             ProductGrid(vm, Modifier.weight(1f))
@@ -282,6 +286,9 @@ private fun ProductGrid(vm: PosViewModel, modifier: Modifier = Modifier) {
     var manualItem by remember { mutableStateOf(false) }
     val pendingQty by vm.pendingQty.collectAsState()
     if (askQty) NextQtyDialog(pendingQty, onDismiss = { askQty = false }) { q -> vm.setPendingQty(q); askQty = false }
+    // "Rychlý prodej" on the home screen: straight to typing an amount.
+    val quickAmount by vm.quickAmount.collectAsState()
+    androidx.compose.runtime.LaunchedEffect(quickAmount) { if (quickAmount) { manualItem = true; vm.setQuickAmount(false) } }
     if (manualItem) ManualItemDialog(settings.vatPayer, onDismiss = { manualItem = false }) { name, price, vat ->
         vm.addManualItem(name, price, vat); manualItem = false
     }
@@ -296,44 +303,51 @@ private fun ProductGrid(vm: PosViewModel, modifier: Modifier = Modifier) {
     }
 
     Column(modifier.fillMaxHeight()) {
-        Row(Modifier.padding(start = 12.dp, end = 12.dp, top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(
-                value = query, onValueChange = { query = it },
-                placeholder = { Text(tr("Hledat produkt")) },
-                leadingIcon = { Icon(Icons.Rounded.Search, null) },
-                trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { Icon(Icons.Rounded.Close, tr("Vymazat")) } },
-                singleLine = true,
-                shape = RoundedCornerShape(50),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { submit() }, onDone = { submit() }),
-                modifier = Modifier.weight(1f).onPreviewKeyEvent {
-                    if ((it.key == Key.Enter || it.key == Key.NumPadEnter) && it.type == KeyEventType.KeyUp) { submit(); true }
-                    else it.key == Key.Enter || it.key == Key.NumPadEnter
-                },
-            )
-            // Half portion: switch on, then tap the product; it is added as 0,5.
-            val half by vm.halfPortion.collectAsState()
-            Spacer(Modifier.width(8.dp))
-            FilterChip(
-                selected = half, onClick = { vm.toggleHalfPortion() }, shape = RoundedCornerShape(50),
-                label = { Text(tr("½ porce"), fontWeight = FontWeight.Bold) },
-            )
-            // Quantity typed in before tapping a product: "5 ×", then the product (Pokročilé nastavení).
-            if (settings.on(AdvFeature.QTY_BEFORE)) {
-                Spacer(Modifier.width(6.dp))
-                FilterChip(
-                    selected = pendingQty != null, onClick = { askQty = true }, shape = RoundedCornerShape(50),
-                    label = { Text(pendingQty?.let { Qty.format(it) + " ×" } ?: "× " + tr("ks"), fontWeight = FontWeight.Bold) },
+        // One compact row: a search button that opens a small field, then the chips side by side.
+        // The chips scroll sideways and never wrap, so the row stays one line high on a narrow tablet.
+        var searching by rememberSaveable { mutableStateOf(false) }
+        val searchFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+        Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (searching || query.isNotEmpty()) {
+                androidx.compose.runtime.LaunchedEffect(Unit) { runCatching { searchFocus.requestFocus() } }
+                OutlinedTextField(
+                    value = query, onValueChange = { query = it },
+                    leadingIcon = { Icon(Icons.Rounded.Search, null) },
+                    trailingIcon = { IconButton(onClick = { query = ""; searching = false }) { Icon(Icons.Rounded.Close, tr("Vymazat")) } },
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyMedium,
+                    shape = RoundedCornerShape(50),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { submit() }, onDone = { submit() }),
+                    modifier = Modifier.weight(1f).focusRequester(searchFocus).onPreviewKeyEvent {
+                        if ((it.key == Key.Enter || it.key == Key.NumPadEnter) && it.type == KeyEventType.KeyUp) { submit(); true }
+                        else it.key == Key.Enter || it.key == Key.NumPadEnter
+                    },
                 )
+            } else {
+                IconButton(onClick = { searching = true }) { Icon(Icons.Rounded.Search, tr("Hledat produkt")) }
             }
-            if (settings.on(AdvFeature.OPEN_PRICE)) IconButton(onClick = { manualItem = true }) { Icon(Icons.Rounded.EditNote, tr("Ruční položka")) }
-            // Half & half pizza: one line with both halves and their extras.
-            if (settings.halfHalfButton) {
-                Spacer(Modifier.width(6.dp))
-                FilterChip(selected = false, onClick = { halfHalf = true }, shape = RoundedCornerShape(50),
-                    label = { Text(tr("Půl na půl"), fontWeight = FontWeight.Bold) })
+            Row(
+                Modifier.weight(1f, fill = false).horizontalScroll(rememberScrollState()).padding(start = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
+            ) {
+                // Half portion: switch on, then tap the product; it is added as 0,5.
+                val half by vm.halfPortion.collectAsState()
+                FilterChip(
+                    selected = half, onClick = { vm.toggleHalfPortion() }, shape = RoundedCornerShape(50),
+                    label = { Text(tr("½ porce"), fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) },
+                )
+                // Quantity typed in before tapping a product: "5 ×", then the product (Pokročilé nastavení).
+                if (settings.on(AdvFeature.QTY_BEFORE)) FilterChip(
+                    selected = pendingQty != null, onClick = { askQty = true }, shape = RoundedCornerShape(50),
+                    label = { Text(pendingQty?.let { Qty.format(it) + " ×" } ?: "× " + tr("ks"), fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) },
+                )
+                if (settings.on(AdvFeature.OPEN_PRICE)) IconButton(onClick = { manualItem = true }) { Icon(Icons.Rounded.EditNote, tr("Ruční položka")) }
+                // Half & half pizza: one line with both halves and their extras.
+                if (settings.halfHalfButton) FilterChip(selected = false, onClick = { halfHalf = true }, shape = RoundedCornerShape(50),
+                    label = { Text(tr("Půl na půl"), fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) })
+                if (settings.weightSaleButton) IconButton(onClick = { weighFree = true }) { Icon(Icons.Rounded.Scale, tr("Prodej na váhu")) }
             }
-            if (settings.weightSaleButton) IconButton(onClick = { weighFree = true }) { Icon(Icons.Rounded.Scale, tr("Prodej na váhu")) }
         }
         PricingChips(vm)
         // Hold a category and drag it left or right to change the order; "Vyprodáno" lists what is switched off.
