@@ -1220,7 +1220,11 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
         val cart = _cart.value
         if (cart.isEmpty()) return
         val s = settings.value
-        val doc = Receipt("", LocalDateTime.now(), s.cashier, cart, PaymentMethod.CARD, note = _editingOrder.value?.note.orEmpty(),
+        val note = _editingOrder.value?.note
+        // QR Platba for the whole amount, with the variable symbol the receipt will get (as the QR on screen does),
+        // so the bank payment pairs with the receipt. None when no bank account is set.
+        val qr = runCatching { preparePaymentQr(cart.total, note) }.getOrNull()
+        val doc = Receipt("", LocalDateTime.now(), s.cashier, cart, PaymentMethod.CARD, qr = qr, note = note.orEmpty(),
             kind = DocumentKind.PRE_BILL)
         printBlocks(ReceiptLayout(s.paperWidth.chars).layout(s.business, doc), tr("Předběžný účet vytištěn"))
     }
