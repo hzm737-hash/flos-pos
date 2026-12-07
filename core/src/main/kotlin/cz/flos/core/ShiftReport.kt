@@ -51,6 +51,8 @@ data class ShiftReport(
     val byService: List<Row> = emptyList(),
     val cashMoves: List<ShiftCashMove> = emptyList(),
     val cash: ShiftCash? = null,
+    /** Parked bills still unpaid: listed for checking, not part of [total]. */
+    val parked: List<ParkedLine> = emptyList(),
 ) {
     data class Row(val label: String, val count: Double, val total: Long)
 
@@ -167,6 +169,7 @@ data class ShiftReport(
                 add(ReceiptBlock.Line("Pokladní pohyby", bold = true))
                 cashMoves.forEach { m -> add(ReceiptBlock.Line(l.twoCol(m.kind + (if (m.note.isNotBlank()) " – " + m.note else ""), Money.format(m.amount)))) }
             }
+            addAll(parkedBlocks(parked, l))
             add(ReceiptBlock.Separator)
             add(ReceiptBlock.Line("Prodané položky", bold = true))
             items.forEach { i ->

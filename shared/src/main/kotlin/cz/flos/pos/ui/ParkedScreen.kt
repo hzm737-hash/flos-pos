@@ -57,14 +57,15 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * Parked bills (Zaparkované účty): bills with a printed pre-bill P-0001 that are not paid yet. Each can be
+ * One parking (Parkoviště QR / Parkoviště Hotově): bills with a printed pre-bill Q-0001 / C-0001 that are not paid yet. Each can be
  * confirmed as paid (only then it gets the normal receipt number and goes to EET), changed, printed again
  * or cancelled (nothing is recorded). A QR payment with the pre-bill's symbol closes the bill by itself.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun ParkedScreen(vm: PosViewModel, onEdit: () -> Unit) {
-    val bills by vm.parkedBills.collectAsState()
+fun ParkedScreen(vm: PosViewModel, kind: ParkedBills.Kind, onEdit: () -> Unit) {
+    val all by vm.parkedBills.collectAsState()
+    val bills = remember(all, kind) { all.filter { it.sale.parkingKind == kind } }
     val settings by vm.settings.collectAsState()
     var search by rememberSaveable { mutableStateOf("") }
     var paying by remember { mutableStateOf<SaleWithItems?>(null) }
@@ -76,7 +77,7 @@ fun ParkedScreen(vm: PosViewModel, onEdit: () -> Unit) {
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(tr("Zaparkované účty – čeká na platbu"), style = MaterialTheme.typography.titleLarge)
+                Text(tr(kind.title) + " – " + tr("čeká na platbu"), style = MaterialTheme.typography.titleLarge)
                 Text(tr("Bez účtenky a bez EET, dokud se nepotvrdí platba. QR platba z předúčtu se zavře sama, jakmile ji potvrdí banka."),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -95,7 +96,7 @@ fun ParkedScreen(vm: PosViewModel, onEdit: () -> Unit) {
                     Icon(Icons.Rounded.LocalParking, null, Modifier.size(56.dp), tint = MaterialTheme.colorScheme.outline)
                     Text(if (bills.isEmpty()) tr("Žádné zaparkované účty") else tr("Účet s tímto číslem tu není"), style = MaterialTheme.typography.titleMedium)
                     if (bills.isEmpty()) Text(
-                        tr("Při placení zvolte „Zaparkovat“: vytiskne se předúčet s číslem P a QR platbou, účet počká tady."),
+                        tr("Při placení zvolte „Zaparkovat“ a toto parkoviště: vytiskne se předúčet s číslem a QR platbou, účet počká tady."),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }

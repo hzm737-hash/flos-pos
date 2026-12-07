@@ -125,9 +125,15 @@ data class SaleEntity(
      * ([variableSymbol]); it keeps the number after it is paid (then it also has a normal receipt number) or cancelled.
      */
     val parkedNumber: Int? = null,
+    /** Which parking: "QR" or "CASH" (cz.flos.core.ParkedBills.Kind); null = a bill parked before there were two (QR). */
+    val parkedKind: String? = null,
 ) {
     val isParked: Boolean get() = parkedNumber != null
-    val parkedLabel: String? get() = parkedNumber?.let(cz.flos.core.ParkedBills::label)
+    val parkingKind: cz.flos.core.ParkedBills.Kind get() = cz.flos.core.ParkedBills.Kind.of(parkedKind)
+    /** "Q-0007", "C-0003", or "P-0002" for a bill from before the two parkings. */
+    val parkedLabel: String? get() = parkedNumber?.let { n ->
+        if (parkedKind == null) cz.flos.core.ParkedBills.label(n) else cz.flos.core.ParkedBills.label(parkingKind, n)
+    }
     val parts: List<cz.flos.core.PaymentPart> get() = cz.flos.core.PaymentPart.parse(paymentParts)
     val isMixed: Boolean get() = parts.size > 1
     /** QR payment share of a mixed payment (0 when there is none). */

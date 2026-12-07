@@ -131,5 +131,28 @@ internal object EnFixes {
         "Žádné zaparkované účty" to "No parked bills",
         "Zaplaceno v období" to "Paid in period",
         "Zrušeno v období" to "Cancelled in period",
+        // Two parkings and the print question (2026-12-07).
+        "Parkoviště QR" to "QR parking",
+        "Parkoviště Hotově" to "Cash parking",
+        "čeká na platbu" to "waiting for payment",
+        "Při placení zvolte „Zaparkovat“ a toto parkoviště: vytiskne se předúčet s číslem a QR platbou, účet počká tady." to
+            "When paying, choose “Park” and this parking: a pre-bill with its number and a QR payment is printed and the bill waits here.",
+        "Zaparkovat – předúčet, zaplatí později" to "Park – pre-bill, pays later",
+        "Vytiskne předúčet s číslem a QR platbou. Účtenka a EET až po zaplacení na parkovišti." to
+            "Prints a pre-bill with its number and a QR payment. The receipt and EET only once it is paid in the parking.",
+        "Zaparkováno – nezapočteno" to "Parked – not counted",
+        "Účty bez účtenky, čekají na platbu. Do tržby se započtou až po zaplacení." to
+            "Bills without a receipt, waiting for payment. They count in the takings only once paid.",
+        "Tisknout?" to "Print?",
+        "Netisknout" to "Don't print",
+        "Před každým tiskem se zeptat (Tisknout / Netisknout)" to "Ask before every print (Print / Don't print)",
+        "Bon do kuchyně: %s" to "Kitchen ticket: %s",
+        "Bon do kuchyně – stůl %s" to "Kitchen ticket – table %s",
+        "Bon do kuchyně – účtenka %s" to "Kitchen ticket – receipt %s",
+        "Objednávka ze stolu %s" to "Order from table %s",
+        "Objednávka z webu č. %d" to "Web order no. %d",
+        "Storno doklad %s" to "Cancellation %s",
+        "Předúčet %s" to "Pre-bill %s",
+        "Účet %s zaparkován" to "Bill %s parked",
     )
 }

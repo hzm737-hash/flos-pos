@@ -86,7 +86,7 @@ import java.time.format.DateTimeFormatter
 /** A tile of the home screen: what it opens, its icon and colour. */
 private data class HomeTile(val label: String, val icon: ImageVector, val color: Color, val screen: Screen, val note: String? = null) {
     /** The note is a count shown as a red badge on the icon (unpaid orders, parked bills). */
-    val badge: Boolean get() = screen == Screen.ORDERS || screen == Screen.PARKED
+    val badge: Boolean get() = screen == Screen.ORDERS || screen == Screen.PARKED || screen == Screen.PARKED_CASH
 }
 
 /**
@@ -150,8 +150,11 @@ fun HomeScreen(vm: PosViewModel, open: (Screen) -> Unit) {
                         HomeTile(tr("Přehledy"), Icons.Rounded.PieChart, FlosColors.Turquoise, Screen.SHIFTS),
                         HomeTile(tr("Objednávky"), Icons.Rounded.DeliveryDining, FlosColors.Tomato, Screen.ORDERS,
                             if (openOrders.isNotEmpty()) "${openOrders.size}" else null),
-                        HomeTile(tr("Zaparkované účty"), Icons.Rounded.LocalParking, FlosColors.GoldDeep, Screen.PARKED,
-                            if (parked.isNotEmpty()) "${parked.size}" else null),
+                        // Two parkings: QR and cash, each with the number of bills waiting.
+                        HomeTile(tr("Parkoviště QR"), Icons.Rounded.LocalParking, FlosColors.GoldDeep, Screen.PARKED,
+                            parked.count { it.sale.parkingKind == cz.flos.core.ParkedBills.Kind.QR }.takeIf { it > 0 }?.toString()),
+                        HomeTile(tr("Parkoviště Hotově"), Icons.Rounded.LocalParking, FlosColors.Basil, Screen.PARKED_CASH,
+                            parked.count { it.sale.parkingKind == cz.flos.core.ParkedBills.Kind.CASH }.takeIf { it > 0 }?.toString()),
                         HomeTile(tr("Denní uzávěrka"), Icons.Rounded.Insights, FlosColors.Lapis, Screen.REPORT),
                         HomeTile(tr("Statistiky"), Icons.Rounded.BarChart, FlosColors.Plum, Screen.STATS),
                         HomeTile(tr("Statistiky účtenek"), Icons.Rounded.QueryStats, FlosColors.Sky, Screen.RECEIPT_STATS),

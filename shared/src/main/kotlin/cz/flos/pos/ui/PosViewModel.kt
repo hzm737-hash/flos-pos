@@ -79,6 +79,18 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
     val eet = flos.eet
 
     val settings: StateFlow<AppSettings> = flos.settings.state
+
+    /** What waits for "Tisknout / Netisknout": one line per document, all answered together. */
+    private val _printQuestion = MutableStateFlow<List<String>>(emptyList())
+    val printQuestion: StateFlow<List<String>> = _printQuestion
+    private val pendingPrints = mutableListOf<Pair<() -> Unit, () -> Unit>>()
+
+    /** Variable symbol given to the cart on the till before payment (QR on the screen or a pre-bill), with that cart. */
+    private var qrReservation: Pair<Cart, String>? = null
+
+    /** Symbols just given to open orders, for a list entry read before the database had them. */
+    private val orderSymbols = mutableMapOf<Long, String>()
+
     val categories = catalog.categories().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val products = catalog.products().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val recentSales = salesDao.recent().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -330,7 +342,7 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
         r.tips.forEach { (sale, tip) -> recordTipInEet(sale, tip) }
         // Web orders paid with the QR code on the ticket: closed now with a receipt and EET (Rozvoz – čeká na platbu).
         r.paidOrders.forEach { (sw, amount) ->
-            pay(sw.sale, sw.toCart(), PaymentMethod.QR_TRANSFER, null, bankConfirmed = amount, print = settings.value.deliveryPaidPrint)
+            pay(sw.sale, sw.toCart(), PaymentMethod.QR_TRANSFER, null, bankConfirmed = amount, print = settings.value.deliveryPaidPrint, askPrint = true)
             _messages.tryEmit(if (sw.sale.isParked) tr("Účet %s zaplacen QR platbou, účtenka vystavena", sw.sale.parkedLabel.orEmpty())
                 else tr("Objednávka č. %d zaplacena QR platbou, účtenka vystavena", sw.sale.orderNumber ?: 0))
         }
@@ -500,9 +512,10 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
         val (unit, auto) = priced(p, extras = price - p.price)
         _cart.update { it.add(p.id, name, unit, p.vatRate, 1.0, auto) }
         val table = currentTable
-        if (_editingOrder.value != null || table != null)
+        if (_editingOrder.value != null || table != null) askToPrint(tr("Bon do kuchyně: %s", name)) {
             printProfiles(orderCart = Cart().add(p.id, name, unit, p.vatRate, 1.0), title = table?.let { tr("Stůl %s", it) } ?: tr("Přidáno"),
                 table = table, waiter = settings.value.cashier)
+        }
     }
 
     /** "Zaplatit hned" in a dialog on the sell screen: the screen opens the payment for the cart. */
@@ -980,7 +993,9 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
         if (target == null) {
             if (source != null) _editingOrder.value = source.copy(tableName = table) else _pendingTable.value = table
             saveOpenOrder(source?.note.orEmpty(), print = false)
-            if (source == null) printProfiles(orderCart = cart, title = tr("Stůl %s", table), table = table, waiter = settings.value.cashier)
+            if (source == null) askToPrint(tr("Bon do kuchyně – stůl %s", table)) {
+                printProfiles(orderCart = cart, title = tr("Stůl %s", table), table = table, waiter = settings.value.cashier)
+            }
             viewModelScope.launch { audit(tr("Objednávka přesunuta na stůl %s", table), "") }
             return
         }
@@ -991,7 +1006,9 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
             salesDao.replace(target.sale.copy(total = merged.total, received = merged.total, note = note), itemsOf(merged))
             if (source != null) salesDao.update(source.copy(status = SaleStatus.VOID.name, createdAt = System.currentTimeMillis(),
                 note = listOf(source.note, tr("Přesunuto na stůl %s", table)).filter { it.isNotBlank() }.joinToString(" · ")))
-            else printProfiles(orderCart = cart, title = tr("Stůl %s", table), table = table, waiter = settings.value.cashier)
+            else askToPrint(tr("Bon do kuchyně – stůl %s", table)) {
+                printProfiles(orderCart = cart, title = tr("Stůl %s", table), table = table, waiter = settings.value.cashier)
+            }
             audit(tr("Objednávka přidána k účtu stolu %s", table), "")
             _messages.tryEmit(tr("Přidáno k účtu stolu %s.", table))
         }
@@ -1049,9 +1066,6 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
         return qrFor(amount, vs, "${s.businessName} platba $vs")
     }
 
-    /** Variable symbol given to the cart on the till before payment (QR on the screen or a pre-bill), with that cart. */
-    private var qrReservation: Pair<Cart, String>? = null
-
     /**
      * The variable symbol for a QR payment before the receipt exists. Every bill gets its own: a web order its WEB
      * number, an open order or parked bill the one it already has, otherwise a new one ("2026800012") that is kept
@@ -1073,9 +1087,6 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
         } else qrReservation = cart to vs
         return vs
     }
-
-    /** Symbols just given to open orders, for a list entry read before the database had them. */
-    private val orderSymbols = mutableMapOf<Long, String>()
 
     private fun nowMillis(now: LocalDateTime) = now.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
 
@@ -1188,6 +1199,8 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
         /** Variable symbol already shown or printed for this bill (split bill: the one of the whole cart). */
         presetVs: String? = null,
         print: Boolean? = null,
+        /** [print] comes from a setting (the bank closed the order), not from a person: ask before printing. */
+        askPrint: Boolean = false,
         /** False for a receipt that replaces another one: the kitchen already has the order. */
         kitchen: Boolean = true,
     ) {
@@ -1251,10 +1264,18 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
         val drawer = s.openDrawer && (payment == PaymentMethod.CASH || sale.cashPart > 0)
         if (bankConfirmed != null && sale.tip > 0) recordTipInEet(sale.copy(id = saleId), sale.tip)
         // More printers: a copy of the receipt, and a kitchen ticket for a counter sale paid at once.
-        if (print ?: s.autoPrint) printProfiles(receipt = receipt)
-        if (order == null && kitchen) printProfiles(paidCart = cart, title = number.takeLast(6), note = "")
-        if (print ?: s.autoPrint) printBlocks(ReceiptLayout(s.paperWidth.chars).layout(s.business, receipt), tr("Účtenka %s vytištěna", number), drawer)
-        else {
+        if (order == null && kitchen && printerProfiles.value.any { it.enabled && it.printsPaidSales })
+            askToPrint(tr("Bon do kuchyně – účtenka %s", number)) { printProfiles(paidCart = cart, title = number.takeLast(6), note = "") }
+        if (print == true && !askPrint) {
+            printProfiles(receipt = receipt)
+            printBlocks(ReceiptLayout(s.paperWidth.chars).layout(s.business, receipt), tr("Účtenka %s vytištěna", number), drawer)
+        } else if (print == null && s.autoPrint || print == true && askPrint) {
+            // Said no: the receipt stays saved (Historie → Tisk) and the drawer still opens for cash.
+            askToPrint(tr("Účtenka %s", number), onSkip = { if (drawer) openDrawer(); _messages.tryEmit(tr("Účtenka %s uložena", number)) }) {
+                printProfiles(receipt = receipt)
+                printBlocks(ReceiptLayout(s.paperWidth.chars).layout(s.business, receipt), tr("Účtenka %s vytištěna", number), drawer)
+            }
+        } else {
             if (drawer) openDrawer()
             _messages.tryEmit(tr("Účtenka %s uložena", number))
         }
@@ -1311,6 +1332,7 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
                 ).let { it.copy(id = salesDao.insert(it, itemsOf(cart))) }
             }
             _messages.tryEmit(sale.tableName?.let { tr("Stůl %s uložen", it) } ?: tr("Objednávka č. %d uložena", sale.orderNumber ?: 0))
+            // The save dialog's "Vytisknout" box is the question here.
             if (print) printOrder(sale, cart)
         }
     }
@@ -1332,12 +1354,12 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
     fun reprintOrder(sw: SaleWithItems) = if (sw.sale.isParked) printParked(sw.sale, sw.toCart()) else printOrder(sw.sale, sw.toCart())
 
     /**
-     * Parks the cart as an unpaid bill (Zaparkovat): it gets its own number P-0001 and a pre-bill with a QR
+     * Parks the cart as an unpaid bill (Zaparkovat) in parking [kind]: it gets that parking's number (Q-0001 / C-0001) and a pre-bill with a QR
      * payment, but no receipt number and nothing in EET. Paying it later (Zaparkované účty) makes the normal
      * receipt with the next receipt number and sends it to EET; cancelling it records nothing.
      * A parked bill being changed keeps its number.
      */
-    fun parkBill() {
+    fun parkBill(kind: cz.flos.core.ParkedBills.Kind = cz.flos.core.ParkedBills.Kind.QR) {
         val cart = _cart.value
         if (cart.isEmpty()) return
         val existing = _editingOrder.value
@@ -1356,11 +1378,14 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
         viewModelScope.launch {
             val s = settings.value
             val now = LocalDateTime.now()
-            val number = existing?.parkedNumber ?: flos.settings.nextParkedNumber()
-            val vs = shownVs ?: cz.flos.core.ParkedBills.variableSymbol(now.year, number)
+            // A parked bill changed and parked again in the same parking keeps its number; moved to the other one, it gets that one's next.
+            val keep = existing?.parkedNumber?.takeIf { existing.parkingKind == kind }
+            val number = keep ?: flos.settings.nextParkedNumber(kind)
+            val kindName = if (keep != null) existing?.parkedKind else kind.name
+            val vs = shownVs ?: cz.flos.core.ParkedBills.variableSymbol(kind, now.year, number)
             val sale = if (existing != null) {
                 existing.copy(total = cart.total, received = cart.total, discountPercent = cart.discountPercent, parkedNumber = number,
-                    variableSymbol = vs, customerId = customer?.id ?: existing.customerId, serviceType = service)
+                    parkedKind = kindName, variableSymbol = vs, customerId = customer?.id ?: existing.customerId, serviceType = service)
                     .also { salesDao.replace(it, itemsOf(cart)) }
             } else {
                 val millis = nowMillis(now)
@@ -1368,9 +1393,11 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
                     number = "P-$millis", createdAt = millis, openedAt = millis, total = cart.total, received = cart.total,
                     payment = "", cashier = s.cashier, discountPercent = cart.discountPercent, variableSymbol = vs,
                     status = SaleStatus.OPEN.name, tableName = table, customerId = customer?.id, serviceType = service, parkedNumber = number,
+                    parkedKind = kindName,
                 ).let { it.copy(id = salesDao.insert(it, itemsOf(cart))) }
             }
-            printParked(sale, cart)
+            val label = sale.parkedLabel.orEmpty()
+            askToPrint(tr("Předúčet %s", label), onSkip = { _messages.tryEmit(tr("Účet %s zaparkován", label)) }) { printParked(sale, cart) }
         }
     }
 
@@ -1649,7 +1676,8 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
             }
             _messages.tryEmit(tr("Objednávka ze stolu %s přijata", o.table) +
                 (if (missing.isNotEmpty()) " " + tr("(vynecháno: %s)", missing.joinToString(", ")) else ""))
-            if (print ?: settings.value.qrOrderPrint) printOrder(sale.copy(note = note), lines)
+            if (print == true) printOrder(sale.copy(note = note), lines)
+            else if (print == null && settings.value.qrOrderPrint) askToPrint(tr("Objednávka ze stolu %s", o.table)) { printOrder(sale.copy(note = note), lines) }
         } finally { qrMutex.unlock(); qrTaking.remove(o.id) }
     }
 
@@ -1771,7 +1799,8 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
                 (if (unmatched.isNotEmpty()) " " + tr("(cena z webu: %s)", unmatched.joinToString(", ")) else ""))
             // The ticket carries the name, phone and address for the kitchen and the driver; it can be
             // printed later from Objednávky when printing at once is switched off.
-            if (print ?: settings.value.webOrderPrint) printOrder(sale, lines)
+            if (print == true) printOrder(sale, lines)
+            else if (print == null && settings.value.webOrderPrint) askToPrint(tr("Objednávka z webu č. %d", sale.orderNumber ?: 0)) { printOrder(sale, lines) }
         } finally { webTaking.remove(w.id) }
     }
 
@@ -1817,7 +1846,9 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
         }
         _messages.tryEmit(tr("Objednávka ze stolu %s přijata", table) +
             (if (unmatched.isNotEmpty()) " " + tr("(cena z webu: %s)", unmatched.joinToString(", ")) else ""))
-        if (print ?: settings.value.qrOrderPrint) printOrder(sale.copy(note = "WEB ${w.id} · " + tr("Stůl %s", table) + (if (o.note.isNotBlank()) "\n" + o.note.trim() else "")), lines)
+        val tableSale = sale.copy(note = "WEB ${w.id} · " + tr("Stůl %s", table) + (if (o.note.isNotBlank()) "\n" + o.note.trim() else ""))
+        if (print == true) printOrder(tableSale, lines)
+        else if (print == null && settings.value.qrOrderPrint) askToPrint(tr("Objednávka ze stolu %s", table)) { printOrder(tableSale, lines) }
     }
 
     /** Declines a web order; the customer's page asks them to call. */
@@ -2041,7 +2072,7 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
         if (s.autoPrint) {
             val doc = Receipt(stornoNumber, now, s.cashier, sw.toCart(), sw.sale.paymentMethod ?: PaymentMethod.CASH, null, null,
                 eet = sent?.let(::eetInfo), stornoOf = sw.sale.number)
-            printBlocks(ReceiptLayout(s.paperWidth.chars).layout(s.business, doc), tr("Storno doklad vytištěn"))
+            askToPrint(tr("Storno doklad %s", stornoNumber)) { printBlocks(ReceiptLayout(s.paperWidth.chars).layout(s.business, doc), tr("Storno doklad vytištěn")) }
         }
     }
 
@@ -2163,7 +2194,7 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
         if (payment == PaymentMethod.CASH && s.openDrawer) openDrawer()
         if (s.autoPrint) {
             val doc = Receipt(number, now, s.cashier, cart, payment, eet = sent?.let(::eetInfo), refundOf = sw.sale.number)
-            printBlocks(ReceiptLayout(s.paperWidth.chars).layout(s.business, doc), tr("Vratka vytištěna"))
+            askToPrint(tr("Vratka %s", number)) { printBlocks(ReceiptLayout(s.paperWidth.chars).layout(s.business, doc), tr("Vratka vytištěna")) }
         }
     }
 
@@ -2209,12 +2240,29 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
     /** Parked bills of a period: how many were paid (receipt + EET) and how many were cancelled. */
     data class ParkedStats(val paid: Int, val paidTotal: Long, val cancelled: Int, val cancelledTotal: Long)
 
-    suspend fun parkedStatistics(from: LocalDate, to: LocalDate): ParkedStats {
+    /** Per parking (QR, cash): bills of the period that were paid and that were cancelled. */
+    suspend fun parkedStatistics(from: LocalDate, to: LocalDate): Map<cz.flos.core.ParkedBills.Kind, ParkedStats> {
         val list = salesDao.parkedBetween(startOf(from), startOf(to.plusDays(1)))
-        val paid = list.filter { it.isPaid && !it.cancelled }
-        val cancelled = list.filter { it.saleStatus == SaleStatus.VOID }
-        return ParkedStats(paid.size, paid.sumOf { it.total }, cancelled.size, cancelled.sumOf { it.total })
+        return cz.flos.core.ParkedBills.Kind.entries.associateWith { kind ->
+            val own = list.filter { it.parkingKind == kind }
+            val paid = own.filter { it.isPaid && !it.cancelled }
+            val cancelled = own.filter { it.saleStatus == SaleStatus.VOID }
+            ParkedStats(paid.size, paid.sumOf { it.total }, cancelled.size, cancelled.sumOf { it.total })
+        }
     }
+
+    /**
+     * Parked bills still waiting for payment, per parking, that were parked in [from, to): shown on the closing
+     * reports so they can be checked, but not part of the takings (they have no receipt yet).
+     */
+    fun parkedWaiting(from: Long, to: Long?): List<cz.flos.core.ParkedLine> =
+        cz.flos.core.ParkedBills.Kind.entries.mapNotNull { kind ->
+            val own = parkedBills.value.filter { sw ->
+                val at = sw.sale.openedAt ?: sw.sale.createdAt
+                sw.sale.parkingKind == kind && at >= from && (to == null || at < to)
+            }
+            own.takeIf { it.isNotEmpty() }?.let { cz.flos.core.ParkedLine(kind.title, it.size, it.sumOf { s -> s.sale.total }) }
+        }
 
     // ---- EET ----
     fun retryEetNow() = viewModelScope.launch {
@@ -2265,7 +2313,7 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
             overdueCount = waitingAll.count { it.createdAt < dueBefore },
             overdue = waitingAll.filter { it.createdAt < dueBefore }.sumOf { it.transferMissing },
         )
-        return DailyReport.of(date, day.map { it.toSummary() }).copy(transfers = summary.takeIf { it.isNotEmpty })
+        return DailyReport.of(date, day.map { it.toSummary() }).copy(transfers = summary.takeIf { it.isNotEmpty }, parked = parkedWaiting(from, to))
     }
 
     fun printReport(report: DailyReport) {
@@ -2284,6 +2332,23 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
             add(ReceiptBlock.Feed(3))
         }
         printBlocks(blocks, tr("Zkušební tisk odeslán"))
+    }
+
+    /**
+     * A print that would start by itself (after a payment, a saved order, an accepted web order…): with
+     * "Před každým tiskem se zeptat" on, it waits for the person's answer; [onSkip] runs when they say no
+     * (e.g. the cash drawer still opens). Prints started with a print button go straight to the printer.
+     */
+    private fun askToPrint(label: String, onSkip: () -> Unit = {}, job: () -> Unit) {
+        if (!settings.value.askBeforePrint) { job(); return }
+        synchronized(pendingPrints) { pendingPrints += job to onSkip }
+        _printQuestion.update { it + label }
+    }
+
+    fun answerPrint(print: Boolean) {
+        val jobs = synchronized(pendingPrints) { pendingPrints.toList().also { pendingPrints.clear() } }
+        _printQuestion.value = emptyList()
+        jobs.forEach { (job, skip) -> if (print) job() else skip() }
     }
 
     private fun printBlocks(blocks: List<ReceiptBlock>, okMessage: String, drawer: Boolean = false) {
@@ -2359,7 +2424,7 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
         val float = moves.firstOrNull { it.cashKind == CashKind.FLOAT }
         val close = moves.lastOrNull { it.cashKind == CashKind.CLOSE }
         val cash = cz.flos.core.ShiftCash(time(float?.at ?: span.from), float?.amount, close?.let { time(it.at) }, close?.amount, close?.expected)
-        cz.flos.core.ShiftReport.of(time(span.from), span.to?.let { time(it) }, rows, cashMoves, cash)
+        cz.flos.core.ShiftReport.of(time(span.from), span.to?.let { time(it) }, rows, cashMoves, cash).copy(parked = parkedWaiting(span.from, span.to))
     }
 
     fun printShiftReport(r: cz.flos.core.ShiftReport) {
@@ -2430,9 +2495,11 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
             add(row("Spočítáno", counted))
             add(row("Rozdíl", counted - state.expected))
             if (leaveFloat > 0) add(row("Ponecháno na další směnu", leaveFloat))
+            // Every parked bill still unpaid, for checking; not in the cash above.
+            addAll(cz.flos.core.parkedBlocks(parkedWaiting(0, null), layout))
             add(ReceiptBlock.Feed(3))
         }
-        printBlocks(blocks, tr("Směna uzavřena"))
+        askToPrint(tr("Uzávěrka směny"), onSkip = { _messages.tryEmit(tr("Směna uzavřena")) }) { printBlocks(blocks, tr("Směna uzavřena")) }
     }
 
     /** Looks up a product by its barcode and adds it to the cart. Returns false when no product has that code. */

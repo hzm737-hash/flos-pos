@@ -47,6 +47,8 @@ data class DailyReport(
     /** Tips received with these sales; not part of [total] or the VAT base. */
     val tips: Long = 0,
     val transfers: TransferSummary? = null,
+    /** Parked bills still unpaid: listed for checking, not part of [total]. */
+    val parked: List<ParkedLine> = emptyList(),
 ) {
     fun layout(business: BusinessInfo, width: Int): List<ReceiptBlock> {
         val l = ReceiptLayout(width)
@@ -72,6 +74,7 @@ data class DailyReport(
                 if (t.openCount > 0) add(ReceiptBlock.Line(l.twoCol("Neuhrazeno celkem (${t.openCount})", Money.format(t.open))))
                 if (t.overdueCount > 0) add(ReceiptBlock.Line(l.twoCol("Z toho po splatnosti (${t.overdueCount})", Money.format(t.overdue)), bold = true))
             }
+            addAll(parkedBlocks(parked, l))
             if (business.vatPayer && byVat.isNotEmpty()) {
                 add(ReceiptBlock.Separator)
                 byVat.forEach {

@@ -103,14 +103,14 @@ private fun CashCard(vm: PosViewModel, cash: CashState) {
             }
         }
     }
-    dialog?.let { kind -> CashDialog(kind, cash, onDismiss = { dialog = null }) { amount, second, note ->
+    dialog?.let { kind -> CashDialog(kind, cash, parked = if (kind == CashKind.CLOSE) vm.parkedWaiting(0, null) else emptyList(), onDismiss = { dialog = null }) { amount, second, note ->
         if (kind == CashKind.CLOSE) vm.closeShift(amount, second) else vm.cashMovement(kind, amount, note)
         dialog = null
     } }
 }
 
 @Composable
-private fun CashDialog(kind: CashKind, cash: CashState, onDismiss: () -> Unit, onConfirm: (Long, Long, String) -> Unit) {
+private fun CashDialog(kind: CashKind, cash: CashState, parked: List<cz.flos.core.ParkedLine> = emptyList(), onDismiss: () -> Unit, onConfirm: (Long, Long, String) -> Unit) {
     var amount by remember { mutableStateOf("") }
     var second by remember { mutableStateOf("") }
     var note by remember { mutableStateOf("") }
@@ -122,6 +122,8 @@ private fun CashDialog(kind: CashKind, cash: CashState, onDismiss: () -> Unit, o
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (close) ReportRow(tr("Očekáváno v pokladně"), Money.format(cash.expected), bold = true)
+                // Parked bills are not in the drawer yet: shown so they can be checked, not counted.
+                if (close) parked.forEach { p -> ReportRow(tr("Zaparkováno – nezapočteno") + ": ${tr(p.title)} (${p.count})", Money.format(p.total)) }
                 OutlinedTextField(amount, { amount = it }, singleLine = true,
                     label = { Text(if (close) tr("Spočítaná hotovost (Kč)") else tr("Částka (Kč)")) },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
@@ -168,6 +170,11 @@ private fun ReportBody(r: DailyReport, vatPayer: Boolean, onPrint: () -> Unit) {
                     if (t.openCount > 0) ReportRow(tr("Neuhrazeno celkem (%d)", t.openCount), Money.format(t.open))
                     if (t.overdueCount > 0) Text(tr("Po splatnosti: %d účtenek za %s. Ověřte je v internetovém bankovnictví; když peníze nepřijdou, kontaktujte zákazníka nebo účtenku stornujte.",
                         t.overdueCount, Money.format(t.overdue)), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                }
+                if (r.parked.isNotEmpty()) {
+                    HorizontalDivider()
+                    Text(tr("Zaparkováno – nezapočteno"), fontWeight = FontWeight.Bold)
+                    r.parked.forEach { p -> ReportRow("${tr(p.title)} (${p.count})", Money.format(p.total)) }
                 }
                 if (vatPayer && r.byVat.isNotEmpty()) {
                     HorizontalDivider()

@@ -169,7 +169,7 @@ fun SellScreen(vm: PosViewModel) {
             title = order?.orderNumber?.let { tr("Objednávka č. %d", it) } ?: tr("Platba"),
             onDismiss = { paying = false },
             onMixed = { parts, given -> vm.checkoutMixed(parts, given) { paying = false; showCartOnPhone = false } },
-            onPark = { vm.parkBill(); paying = false; showCartOnPhone = false },
+            onPark = { kind -> vm.parkBill(kind); paying = false; showCartOnPhone = false },
         ) { method, given ->
             vm.checkout(method, given) { paying = false; showCartOnPhone = false }
         }

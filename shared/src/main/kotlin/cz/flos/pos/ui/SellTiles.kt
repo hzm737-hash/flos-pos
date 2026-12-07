@@ -41,6 +41,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -175,7 +176,9 @@ fun CategoryChips(
         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
         FilterChip(selected = selected == null, onClick = { onSelect(null) }, label = { Text(tr("Vše")) }, shape = RoundedCornerShape(50))
-        order.forEach { c ->
+        // Keyed by the category: after a swap the dragged chip keeps its own gesture, so it can go on moving
+        // past more neighbours in one drag (without the key the drag stopped after the first swap).
+        order.forEach { c -> key(c.id) {
             val isDragged = dragged == c.id
             val lift by animateFloatAsState(if (isDragged) 1.08f else 1f)
             val chipColor = Color(c.color)
@@ -184,11 +187,12 @@ fun CategoryChips(
                     .onSizeChanged { widths[c.id] = it.width }
                     .graphicsLayer { translationX = if (isDragged) offset else 0f; scaleX = lift; scaleY = lift }
                     .then(if (isDragged) Modifier.shadow(6.dp, RoundedCornerShape(50)) else Modifier)
-                    .pointerInput(c.id) {
+                    // Restarted when the stored order changes, so a later drag works on the new list, not the old one.
+                    .pointerInput(c.id, categories) {
                         detectDragGesturesAfterLongPress(
                             onDragStart = { dragged = c.id; offset = 0f },
                             onDragEnd = { dragged = null; offset = 0f; if (order.map { it.id } != categories.map { it.id }) onReorder(order.toList()) },
-                            onDragCancel = { dragged = null; offset = 0f },
+                            onDragCancel = { dragged = null; offset = 0f; if (order.map { it.id } != categories.map { it.id }) onReorder(order.toList()) },
                             onDrag = { change, amount ->
                                 change.consume()
                                 offset += amount.x
@@ -211,7 +215,7 @@ fun CategoryChips(
                     border = if (isDragged) androidx.compose.foundation.BorderStroke(2.dp, chipColor) else null,
                 )
             }
-        }
+        } }
         extra()
     }
 }

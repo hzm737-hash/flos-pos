@@ -12,6 +12,12 @@ class ParkedBillsTest {
         assertEquals("2026900007", ParkedBills.variableSymbol(2026, 7))
         assertEquals(10, ParkedBills.variableSymbol(2026, 99_999).length)
         assertEquals("2026800012", ParkedBills.paymentSymbol(2026, 12))
+        assertEquals("Q-0007", ParkedBills.label(ParkedBills.Kind.QR, 7))
+        assertEquals("C-0012", ParkedBills.label(ParkedBills.Kind.CASH, 12))
+        assertEquals("2026900007", ParkedBills.variableSymbol(ParkedBills.Kind.QR, 2026, 7))
+        assertEquals("2026700012", ParkedBills.variableSymbol(ParkedBills.Kind.CASH, 2026, 12))
+        assertEquals(ParkedBills.Kind.QR, ParkedBills.Kind.of(null))
+        assertEquals(ParkedBills.Kind.CASH, ParkedBills.Kind.of("CASH"))
         assertEquals(10, ParkedBills.paymentSymbol(2026, 123_456).length)
     }
 
