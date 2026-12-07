@@ -127,18 +127,20 @@ fun WebOrderDialog(vm: PosViewModel) {
                         val label = if (m == wish) tr("%s (přání zákazníka)", clock(m)) else tr("%d min · %s", m, clock(m))
                         FilterChip(selected = !custom && minutes == m, onClick = { minutes = m; custom = false }, label = { Text(label) })
                     }
-                    if (!atTable) FilterChip(selected = custom, onClick = { custom = true }, label = { Text(tr("Jiný čas")) })
                 }
                 // A pre-order is confirmed for the customer's time, or for another time on that day.
                 if (preAt != null) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     FilterChip(selected = !custom, onClick = { custom = false }, label = { Text(tr("%s (přání zákazníka)", o.time)) })
-                    FilterChip(selected = custom, onClick = { custom = true }, label = { Text(tr("Jiný čas")) })
+                }
+                if (!atTable) {
+                    // The two wheels (hours : minutes) are always there and show the time that will be confirmed:
+                    // a chip above turns them to its time; turning a wheel (or +15 … +60 min) sets another time.
+                    val shown = cz.flos.core.WebOrders.parseClock(customText).takeIf { custom }
+                        ?: (if (preAt != null) cz.flos.core.WebOrders.parseClock(o.time) else null)
+                        ?: now.plusMinutes(minutes.toLong())
+                    TimeWheelPicker(shown, onPick = { t -> customText = "%d:%02d".format(t.hour, t.minute); custom = true }, modifier = Modifier.fillMaxWidth())
                 }
                 if (custom) {
-                    // Turn the wheels (or tap +15 … +60 min); the chosen time is kept as "H:mm".
-                    LaunchedEffect(Unit) { if (customText.isBlank()) customText = roundUp5(java.time.LocalTime.now().plusMinutes(30)).let { "%d:%02d".format(it.hour, it.minute) } }
-                    val picked = cz.flos.core.WebOrders.parseClock(customText) ?: roundUp5(java.time.LocalTime.now().plusMinutes(30))
-                    TimeWheelPicker(picked, onPick = { t -> customText = "%d:%02d".format(t.hour, t.minute) }, modifier = Modifier.fillMaxWidth())
                     if (customText.isNotBlank() && customAt == null) Text(tr("Zadejte čas, který ještě nebyl, např. 19:30."), color = MaterialTheme.colorScheme.error)
                     val t = cz.flos.core.WebOrders.parseClock(customText)
                     if (customAt != null && t != null) Text(
@@ -174,6 +176,7 @@ fun WebOrderDialog(vm: PosViewModel) {
                 custom && customAt != null && preDay != null -> tr("Přijmout na %s %s", cz.flos.core.WebOrders.dayText(preDay), t ?: "")
                 custom && customAt != null -> tr("Přijmout na %s", t ?: "")
                 preDay != null && !custom -> tr("Přijmout na %s %s", cz.flos.core.WebOrders.dayText(preDay), o.time)
+                !atTable && !custom -> tr("Přijmout na %s", clock(minutes))
                 else -> tr("Přijmout")
             }
             val autoPrint = if (atTable) settingsNow.qrOrderPrint else settingsNow.webOrderPrint

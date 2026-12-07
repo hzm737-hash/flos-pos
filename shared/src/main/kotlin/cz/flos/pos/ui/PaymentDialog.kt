@@ -56,8 +56,8 @@ fun PaymentDialog(
     onMixed: ((List<cz.flos.core.PaymentPart>, Long?) -> Unit)? = null,
     /** The open order or parked bill being paid from a list (not the cart on the till): its QR keeps the bill's own symbol. */
     listOrder: cz.flos.pos.data.SaleWithItems? = null,
-    /** When set, the dialog offers "Zaparkovat": the bill is kept unpaid with a pre-bill P-0001 (no receipt, no EET yet). */
-    onPark: (() -> Unit)? = null,
+    /** When set, the dialog offers "Zaparkovat" into the QR or the cash parking: kept unpaid with a pre-bill Q-0001 / C-0001 (no receipt, no EET yet). */
+    onPark: ((cz.flos.core.ParkedBills.Kind) -> Unit)? = null,
     onConfirm: (PaymentMethod, Long?) -> Unit,
 ) {
     val s by vm.settings.collectAsState()
@@ -247,11 +247,17 @@ fun PaymentDialog(
                 }
                 if (onPark != null) {
                     HorizontalDivider()
-                    androidx.compose.material3.OutlinedButton(onClick = onPark, modifier = Modifier.fillMaxWidth()) {
-                        Icon(Icons.Rounded.LocalParking, null)
-                        Text(tr(" Zaparkovat – předúčet, zaplatí později"))
+                    // Two parkings: the bill goes to the one chosen here (both pre-bills carry a QR payment).
+                    Text(tr("Zaparkovat – předúčet, zaplatí později"), style = MaterialTheme.typography.labelLarge)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        cz.flos.core.ParkedBills.Kind.entries.forEach { kind ->
+                            androidx.compose.material3.OutlinedButton(onClick = { onPark(kind) }, modifier = Modifier.weight(1f)) {
+                                Icon(Icons.Rounded.LocalParking, null)
+                                Text(" " + if (kind == cz.flos.core.ParkedBills.Kind.QR) "QR" else tr("Hotově"), maxLines = 1)
+                            }
+                        }
                     }
-                    Hint(tr("Vytiskne předúčet s číslem P a QR platbou. Účtenka a EET až po zaplacení v Zaparkovaných účtech."))
+                    Hint(tr("Vytiskne předúčet s číslem a QR platbou. Účtenka a EET až po zaplacení na parkovišti."))
                 }
             }
         },

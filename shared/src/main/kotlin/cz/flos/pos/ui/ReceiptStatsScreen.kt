@@ -48,7 +48,7 @@ fun ReceiptStatsScreen(vm: PosViewModel) {
     var period by rememberSaveable { mutableStateOf(StatsPeriod.WEEK) }
     var stats by remember { mutableStateOf<ReceiptStatistics?>(null) }
     val range = remember(period) { period.range() }
-    var parkedStats by remember { mutableStateOf<PosViewModel.ParkedStats?>(null) }
+    var parkedStats by remember { mutableStateOf<Map<cz.flos.core.ParkedBills.Kind, PosViewModel.ParkedStats>?>(null) }
     val parkedNow by vm.parkedBills.collectAsState()
     LaunchedEffect(range) {
         stats = null
@@ -84,10 +84,14 @@ fun ReceiptStatsScreen(vm: PosViewModel) {
                 if (s.stornos > 0) Kpi(tr("Storen"), s.stornos.toString())
             }
         }
-        // Parked bills: still waiting now, and what happened to them in the period.
-        val ps = parkedStats
-        if (parkedNow.isNotEmpty() || (ps != null && ps.paid + ps.cancelled > 0)) item {
-            ParkedCard(parkedNow, ps)
+        // Parked bills, each parking on its own card: still waiting now, and what happened to them in the period.
+        // Not part of the receipts above until they are paid.
+        cz.flos.core.ParkedBills.Kind.entries.forEach { kind ->
+            val now = parkedNow.filter { it.sale.parkingKind == kind }
+            val ps = parkedStats?.get(kind)
+            if (now.isNotEmpty() || (ps != null && ps.paid + ps.cancelled > 0)) item(key = "parked-" + kind.name) {
+                ParkedCard(tr(kind.title), now, ps)
+            }
         }
         if (s.countByDay.size > 1) item {
             val fmt = DateTimeFormatter.ofPattern("d.M.")
@@ -155,11 +159,11 @@ private fun LargestCard(s: ReceiptStatistics, modifier: Modifier = Modifier) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ParkedCard(now: List<cz.flos.pos.data.SaleWithItems>, period: PosViewModel.ParkedStats?) {
+private fun ParkedCard(title: String, now: List<cz.flos.pos.data.SaleWithItems>, period: PosViewModel.ParkedStats?) {
     val fmt = remember { DateTimeFormatter.ofPattern("d. M. HH:mm") }
     Card(shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(tr("Zaparkované účty"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Kpi(tr("Čeká na platbu"), "${now.size} · ${Money.format(now.sumOf { it.sale.total })}")
                 if (period != null) {

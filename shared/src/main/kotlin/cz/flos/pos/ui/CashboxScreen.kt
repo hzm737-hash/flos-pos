@@ -114,7 +114,7 @@ fun CashboxScreen(vm: PosViewModel, open: (Screen) -> Unit) {
     }
 
     dialog?.let { kind ->
-        CashboxDialog(kind, cash.expected, onDismiss = { dialog = null }) { amount, leave, note ->
+        CashboxDialog(kind, cash.expected, parked = if (kind == CashKind.CLOSE) vm.parkedWaiting(0, null) else emptyList(), onDismiss = { dialog = null }) { amount, leave, note ->
             when (kind) {
                 CashKind.FLOAT -> vm.openShift(amount)
                 CashKind.CLOSE -> vm.closeShift(amount, leave)
@@ -152,7 +152,7 @@ private fun CashLine(label: String, amount: Long) {
  * CLOSE: the cash counted and what stays for the next shift (a shift report is printed).
  */
 @Composable
-private fun CashboxDialog(kind: CashKind, expected: Long, onDismiss: () -> Unit, onConfirm: (Long, Long, String) -> Unit) {
+private fun CashboxDialog(kind: CashKind, expected: Long, parked: List<cz.flos.core.ParkedLine> = emptyList(), onDismiss: () -> Unit, onConfirm: (Long, Long, String) -> Unit) {
     var amount by remember { mutableStateOf("") }
     var leave by remember { mutableStateOf("") }
     var note by remember { mutableStateOf("") }
@@ -169,6 +169,11 @@ private fun CashboxDialog(kind: CashKind, expected: Long, onDismiss: () -> Unit,
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (closing) Text(tr("Očekáváno v pokladně") + ": " + Money.format(expected), fontWeight = FontWeight.Bold)
+                // Parked bills are not in the drawer yet: shown so they can be checked, not counted.
+                if (closing) parked.forEach { p ->
+                    Text(tr("Zaparkováno – nezapočteno") + ": ${tr(p.title)} (${p.count}) " + Money.format(p.total),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 OutlinedTextField(amount, { amount = it }, singleLine = true,
                     label = { Text(when (kind) {
                         CashKind.FLOAT -> tr("Počáteční stav – drobné v pokladně (Kč)")

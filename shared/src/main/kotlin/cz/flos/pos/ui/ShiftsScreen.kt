@@ -261,6 +261,13 @@ private fun ShiftReportView(vm: PosViewModel, span: PosViewModel.ShiftSpan, onBa
                     if (r.cashMoves.isNotEmpty()) { HorizontalDivider(); TwoCol(tr("Celkem"), Money.format(r.cashMoves.sumOf { it.amount }), bold = true) }
                 }
 
+                // Parked bills still unpaid: shown for checking, not part of the takings.
+                if (r.parked.isNotEmpty()) ReportCard(tr("Zaparkováno – nezapočteno")) {
+                    r.parked.forEach { p -> RowLine(tr(p.title), p.count.toString(), Money.format(p.total)) }
+                    Text(tr("Účty bez účtenky, čekají na platbu. Do tržby se započtou až po zaplacení."), style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+
                 // 7. Payment methods.
                 ReportCard(tr("Podle způsobu platby")) { r.byPayment.forEach { RowLine(tr(it.label), Qty.format(it.count), Money.format(it.total)) } }
 

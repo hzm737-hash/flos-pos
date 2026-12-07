@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BarChart
+import androidx.compose.material.icons.rounded.Print
 import androidx.compose.material.icons.rounded.LocalParking
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.EventSeat
@@ -85,7 +86,8 @@ enum class Screen(val label: String, val icon: ImageVector, val onPhoneBar: Bool
     ADVANCED("Pokročilé nastavení", Icons.Rounded.Tune, false),
     CASHBOX("Pokladna", Icons.Rounded.Payments, false),
     HELP("Nápověda", Icons.AutoMirrored.Rounded.HelpOutline, false),
-    PARKED("Zaparkované účty", Icons.Rounded.LocalParking, false),
+    PARKED("Parkoviště QR", Icons.Rounded.LocalParking, false),
+    PARKED_CASH("Parkoviště Hotově", Icons.Rounded.LocalParking, false),
 }
 
 /** Navigation icon with the number of unpaid orders on the Orders tab. */
@@ -214,7 +216,8 @@ private fun FlosRoot(vm: PosViewModel) {
                 Screen.ADVANCED -> AdvancedScreen(vm)
                 Screen.CASHBOX -> CashboxScreen(vm, open = open)
                 Screen.HELP -> HelpScreen(open = open)
-                Screen.PARKED -> ParkedScreen(vm, onEdit = { open(Screen.SELL) })
+                Screen.PARKED -> ParkedScreen(vm, cz.flos.core.ParkedBills.Kind.QR, onEdit = { open(Screen.SELL) })
+                Screen.PARKED_CASH -> ParkedScreen(vm, cz.flos.core.ParkedBills.Kind.CASH, onEdit = { open(Screen.SELL) })
             }
             }
         }
@@ -224,7 +227,27 @@ private fun FlosRoot(vm: PosViewModel) {
     TableOrderDialog(vm)
     WebOrderDialog(vm)
     WebReservationDialog(vm)
+    PrintQuestionDialog(vm)
 }
+}
+
+/** "Tisknout?": prints that would start by themselves wait here (Nastavení → Tiskárna → Před každým tiskem se zeptat). */
+@Composable
+private fun PrintQuestionDialog(vm: PosViewModel) {
+    val waiting by vm.printQuestion.collectAsState()
+    if (waiting.isEmpty()) return
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = {},
+        icon = { androidx.compose.material3.Icon(Icons.Rounded.Print, null) },
+        title = { Text(tr("Tisknout?")) },
+        text = {
+            androidx.compose.foundation.layout.Column {
+                waiting.forEach { Text("• $it") }
+            }
+        },
+        confirmButton = { androidx.compose.material3.Button(onClick = { vm.answerPrint(true) }) { Text(tr("Tisknout")) } },
+        dismissButton = { androidx.compose.material3.TextButton(onClick = { vm.answerPrint(false) }) { Text(tr("Netisknout")) } },
+    )
 }
 
 /** Shown instead of a screen the current role may not open. */
