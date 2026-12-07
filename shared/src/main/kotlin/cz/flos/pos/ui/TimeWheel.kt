@@ -35,12 +35,13 @@ import java.time.LocalTime
 private val ROW = 44.dp
 
 /**
- * A time picker like on a phone: two wheels (hours, minutes in 5-minute steps) to turn with a finger,
+ * A time picker like on a phone: two wheels (hours, minutes) to turn with a finger,
  * and quick buttons "+15 … +60 min" from now. [onPick] gets the chosen time.
  */
 @Composable
 fun TimeWheelPicker(value: LocalTime, onPick: (LocalTime) -> Unit, modifier: Modifier = Modifier) {
-    val minutes = remember { (0 until 60 step 5).toList() }
+    // Every minute, so the wheels show exactly the time that will be confirmed.
+    val minutes = remember { (0 until 60).toList() }
     val hours = remember { (0 until 24).toList() }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -52,9 +53,9 @@ fun TimeWheelPicker(value: LocalTime, onPick: (LocalTime) -> Unit, modifier: Mod
             // The band in the middle marks the chosen row.
             Box(Modifier.width(196.dp).height(ROW).background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(14.dp)))
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Wheel(hours, hours.indexOf(value.hour)) { onPick(LocalTime.of(hours[it], value.minute - value.minute % 5)) }
+                Wheel(hours, hours.indexOf(value.hour)) { onPick(LocalTime.of(hours[it], value.minute)) }
                 Text(":", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-                Wheel(minutes, value.minute / 5) { onPick(LocalTime.of(value.hour, minutes[it])) }
+                Wheel(minutes, value.minute) { onPick(LocalTime.of(value.hour, minutes[it])) }
             }
         }
     }
