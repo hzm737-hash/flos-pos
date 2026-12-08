@@ -35,3 +35,18 @@ class ParkedBillsTest {
         assertTrue(text.contains("PŘEDBĚŽNÝ ÚČET P-0007"))
     }
 }
+
+class DailyReportCsvTest {
+    @Test fun dayCloseCsvHasPaymentsAndBothParkings() {
+        val r = DailyReport(
+            date = java.time.LocalDate.of(2026, 12, 8), receiptCount = 3, cancelledCount = 0, total = 45_000,
+            byPayment = mapOf(PaymentMethod.CASH to 30_000L, PaymentMethod.entries.last() to 15_000L), byVat = emptyList(),
+            parked = listOf(ParkedLine("Parkoviště QR", 2, 64_000), ParkedLine("Parkoviště Hotově", 0, 0)),
+        )
+        val csv = r.csv()
+        assertTrue(csv.startsWith("Denní uzávěrka;8.12.2026\r\n"))
+        assertTrue(csv, csv.contains("TRŽBA CELKEM;450,00\r\n"))
+        assertTrue(csv, csv.contains("Parkoviště QR;2;640,00\r\n"))
+        assertTrue(csv, csv.contains("Parkoviště Hotově;0;0,00\r\n"))
+    }
+}

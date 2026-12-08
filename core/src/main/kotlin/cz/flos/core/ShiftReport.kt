@@ -132,6 +132,10 @@ data class ShiftReport(
         rows("Typ služby", byService)
         line(); line("Pokladní pohyby", "Čas", "Částka", "Poznámka")
         cashMoves.forEach { line(it.kind, it.at.format(fmt), m(it.amount), it.note) }
+        if (parked.isNotEmpty()) {
+            line(); line("Zaparkováno – nezapočteno", "Počet", "Celkem")
+            parked.forEach { line(it.title, it.count.toString(), m(it.total)) }
+        }
         line(); line("CELKEM", m(total))
         return out.toString()
     }

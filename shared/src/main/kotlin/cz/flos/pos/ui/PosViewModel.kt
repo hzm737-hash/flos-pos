@@ -2253,15 +2253,16 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
 
     /**
      * Parked bills still waiting for payment, per parking, that were parked in [from, to): shown on the closing
-     * reports so they can be checked, but not part of the takings (they have no receipt yet).
+     * reports so they can be checked, but not part of the takings (they have no receipt yet). Both parkings
+     * are always listed, also with 0, so the report always shows the two lines.
      */
     fun parkedWaiting(from: Long, to: Long?): List<cz.flos.core.ParkedLine> =
-        cz.flos.core.ParkedBills.Kind.entries.mapNotNull { kind ->
+        cz.flos.core.ParkedBills.Kind.entries.map { kind ->
             val own = parkedBills.value.filter { sw ->
                 val at = sw.sale.openedAt ?: sw.sale.createdAt
                 sw.sale.parkingKind == kind && at >= from && (to == null || at < to)
             }
-            own.takeIf { it.isNotEmpty() }?.let { cz.flos.core.ParkedLine(kind.title, it.size, it.sumOf { s -> s.sale.total }) }
+            cz.flos.core.ParkedLine(kind.title, own.size, own.sumOf { s -> s.sale.total })
         }
 
     // ---- EET ----
@@ -2496,7 +2497,7 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
             add(row("Rozdíl", counted - state.expected))
             if (leaveFloat > 0) add(row("Ponecháno na další směnu", leaveFloat))
             // Every parked bill still unpaid, for checking; not in the cash above.
-            addAll(cz.flos.core.parkedBlocks(parkedWaiting(0, null), layout))
+            addAll(cz.flos.core.parkedBlocks(parkedWaiting(0, null).filter { it.count > 0 }, layout))
             add(ReceiptBlock.Feed(3))
         }
         askToPrint(tr("Uzávěrka směny"), onSkip = { _messages.tryEmit(tr("Směna uzavřena")) }) { printBlocks(blocks, tr("Směna uzavřena")) }

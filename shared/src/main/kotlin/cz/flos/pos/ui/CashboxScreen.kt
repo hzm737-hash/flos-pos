@@ -170,7 +170,7 @@ private fun CashboxDialog(kind: CashKind, expected: Long, parked: List<cz.flos.c
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (closing) Text(tr("Očekáváno v pokladně") + ": " + Money.format(expected), fontWeight = FontWeight.Bold)
                 // Parked bills are not in the drawer yet: shown so they can be checked, not counted.
-                if (closing) parked.forEach { p ->
+                if (closing) parked.filter { it.count > 0 }.forEach { p ->
                     Text(tr("Zaparkováno – nezapočteno") + ": ${tr(p.title)} (${p.count}) " + Money.format(p.total),
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }

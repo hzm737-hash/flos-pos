@@ -89,7 +89,8 @@ fun ReceiptStatsScreen(vm: PosViewModel) {
         cz.flos.core.ParkedBills.Kind.entries.forEach { kind ->
             val now = parkedNow.filter { it.sale.parkingKind == kind }
             val ps = parkedStats?.get(kind)
-            if (now.isNotEmpty() || (ps != null && ps.paid + ps.cancelled > 0)) item(key = "parked-" + kind.name) {
+            // Always shown, also empty, so both parkings are always on the page.
+            item(key = "parked-" + kind.name) {
                 ParkedCard(tr(kind.title), now, ps)
             }
         }

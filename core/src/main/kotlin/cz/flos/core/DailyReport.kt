@@ -86,6 +86,39 @@ data class DailyReport(
         }
     }
 
+    /** The day close as a table for Excel, section by section, like the shift report export. */
+    fun csv(vatPayer: Boolean = true): String {
+        val t = CsvTable()
+        val m = CsvTable::money
+        t.line("Denní uzávěrka", "${date.dayOfMonth}.${date.monthValue}.${date.year}")
+        t.line(); t.line("Počet účtenek", receiptCount.toString())
+        t.line("Stornováno", cancelledCount.toString())
+        t.line(); t.line("Způsob platby", "Celkem")
+        PaymentMethod.entries.forEach { t.line(it.label, m(byPayment[it] ?: 0)) }
+        t.line("TRŽBA CELKEM", m(total))
+        if (tips != 0L) {
+            t.line("Spropitné (mimo DPH)", m(tips))
+            t.line("Přijato celkem", m(total + tips))
+        }
+        transfers?.let { tr ->
+            t.line(); t.line("Převody a QR platby", "Počet", "Celkem")
+            t.line("Přišlo", tr.confirmedCount.toString(), m(tr.confirmed))
+            t.line("Čeká", tr.waitingCount.toString(), m(tr.waiting))
+            t.line("Doplaceno za dřívější dny", tr.lateCount.toString(), m(tr.late))
+            t.line("Neuhrazeno celkem", tr.openCount.toString(), m(tr.open))
+            t.line("Z toho po splatnosti", tr.overdueCount.toString(), m(tr.overdue))
+        }
+        if (parked.isNotEmpty()) {
+            t.line(); t.line("Zaparkováno – nezapočteno", "Počet", "Celkem")
+            parked.forEach { t.line(it.title, it.count.toString(), m(it.total)) }
+        }
+        if (vatPayer && byVat.isNotEmpty()) {
+            t.line(); t.line("Sazba DPH", "Základ", "DPH", "Celkem")
+            byVat.forEach { t.line(it.rate.label, m(it.base), m(it.vat), m(it.gross)) }
+        }
+        return t.toString()
+    }
+
     companion object {
         fun of(date: LocalDate, sales: List<SaleSummary>): DailyReport {
             val valid = sales.filterNot { it.cancelled }
