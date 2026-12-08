@@ -36,6 +36,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -49,6 +50,7 @@ import androidx.compose.material.icons.rounded.DeliveryDining
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.Undo
 import androidx.compose.material.icons.rounded.HourglassTop
+import androidx.compose.material.icons.rounded.LocalParking
 import androidx.compose.material.icons.rounded.VolunteerActivism
 import androidx.compose.material.icons.rounded.AccountBalance
 import androidx.compose.material3.Badge
@@ -125,6 +127,8 @@ sealed class HistoryFilter(val key: String) {
     data object Cancelled : HistoryFilter("void")
     data object AwaitingTransfer : HistoryFilter("transfer")
     data object Tips : HistoryFilter("tips")
+    /** Bills waiting in one parking (no receipt yet): shown here for checking, not part of the paid total. */
+    data class Parked(val kind: cz.flos.core.ParkedBills.Kind) : HistoryFilter("parked-" + kind.name)
 
     val label: String
         get() = when (this) {
@@ -135,6 +139,7 @@ sealed class HistoryFilter(val key: String) {
             Cancelled -> tr("Zrušené objednávky")
             AwaitingTransfer -> tr("Čeká na převod")
             Tips -> tr("Spropitné")
+            is Parked -> tr(kind.title)
         }
 
     val icon: ImageVector
@@ -146,6 +151,7 @@ sealed class HistoryFilter(val key: String) {
             Cancelled -> Icons.Rounded.Block
             AwaitingTransfer -> Icons.Rounded.HourglassTop
             Tips -> Icons.Rounded.VolunteerActivism
+            is Parked -> Icons.Rounded.LocalParking
         }
 
     fun matches(sw: SaleWithItems): Boolean {
@@ -158,6 +164,7 @@ sealed class HistoryFilter(val key: String) {
             Cancelled -> s.saleStatus == SaleStatus.VOID
             AwaitingTransfer -> s.awaitsTransfer
             Tips -> s.isPaid && !s.cancelled && s.tip > 0
+            is Parked -> s.isOpen && s.isParked && s.parkingKind == kind
         }
     }
 
@@ -172,7 +179,8 @@ sealed class HistoryFilter(val key: String) {
         // Lazy on purpose: built eagerly, this list is filled while the first object used (e.g.
         // All, via All.key) is still being created, so it would hold null and crash the screen.
         val entries: List<HistoryFilter> by lazy {
-            listOf(All) + PaymentMethod.entries.map(::Paid) + listOf(AwaitingTransfer, Tips, Unpaid, Voided, Cancelled)
+            listOf(All) + cz.flos.core.ParkedBills.Kind.entries.map(::Parked) +
+                PaymentMethod.entries.map(::Paid) + listOf(AwaitingTransfer, Tips, Unpaid, Voided, Cancelled)
         }
         fun of(key: String) = entries.firstOrNull { it.key == key } ?: All
     }
@@ -215,12 +223,14 @@ fun HistoryScreen(vm: PosViewModel, onEditOrder: () -> Unit) {
     // Open orders are always loaded; in a past period only those opened in it are counted.
     val inPeriod = if (searching) sales
         else sales.filter { !it.sale.isOpen || (it.sale.openedAt ?: it.sale.createdAt) in range.first until range.second }
+    // A parking always shows every bill still waiting in it, also ones parked before the chosen period.
+    fun source(f: HistoryFilter) = if (f is HistoryFilter.Parked && !searching) sales else inPeriod
     val groups = HistoryFilter.entries.map { f ->
-        val matching = inPeriod.filter(f::matches)
+        val matching = source(f).filter(f::matches)
         Triple(f, matching.size, matching.sumOf(f::amountOf))
     }
     // While searching, every match is shown whatever the group; otherwise the chosen group filters the list.
-    val shown = if (searching) inPeriod else inPeriod.filter(filter::matches)
+    val shown = if (searching) inPeriod else source(filter).filter(filter::matches)
     val byDay = shown.groupBy { Instant.ofEpochMilli(it.sale.createdAt).atZone(zone).toLocalDate() }
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
@@ -418,7 +428,7 @@ private fun TotalCard(f: HistoryFilter, count: Int, total: Long, selected: Boole
     } else {
         CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     }
-    Card(onClick = onClick, shape = RoundedCornerShape(20.dp), colors = colors, modifier = Modifier.width(158.dp)) {
+    Card(onClick = onClick, shape = RoundedCornerShape(20.dp), colors = colors, modifier = Modifier.widthIn(min = 158.dp)) {  // wider for long names (Parkoviště Hotově)
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(f.icon, null, Modifier.size(18.dp))
