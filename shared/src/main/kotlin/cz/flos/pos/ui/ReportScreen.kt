@@ -36,6 +36,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.Remove
@@ -74,7 +75,14 @@ fun ReportScreen(vm: PosViewModel) {
         val cash by vm.cashState.collectAsState()
         CashCard(vm, cash)
         TransfersCard(vm)
-        report?.let { r -> ReportBody(r, settings.vatPayer) { vm.printReport(r) } }
+        val platform = cz.flos.pos.LocalPlatform.current
+        val save = platform.rememberFileSaver("text/csv") { ok -> vm.notify(if (ok) tr("Soubor uložen") else tr("Soubor nebyl uložen")) }
+        report?.let { r ->
+            ReportBody(r, settings.vatPayer, onPrint = { vm.printReport(r) }, onExport = {
+                // BOM first, so Excel opens the Czech letters right.
+                save("uzaverka-" + r.date + ".csv", byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()) + r.csv(settings.vatPayer).toByteArray(Charsets.UTF_8))
+            })
+        }
     }
 }
 
@@ -123,7 +131,7 @@ private fun CashDialog(kind: CashKind, cash: CashState, parked: List<cz.flos.cor
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (close) ReportRow(tr("Očekáváno v pokladně"), Money.format(cash.expected), bold = true)
                 // Parked bills are not in the drawer yet: shown so they can be checked, not counted.
-                if (close) parked.forEach { p -> ReportRow(tr("Zaparkováno – nezapočteno") + ": ${tr(p.title)} (${p.count})", Money.format(p.total)) }
+                if (close) parked.filter { it.count > 0 }.forEach { p -> ReportRow(tr("Zaparkováno – nezapočteno") + ": ${tr(p.title)} (${p.count})", Money.format(p.total)) }
                 OutlinedTextField(amount, { amount = it }, singleLine = true,
                     label = { Text(if (close) tr("Spočítaná hotovost (Kč)") else tr("Částka (Kč)")) },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
@@ -146,8 +154,9 @@ private fun CashDialog(kind: CashKind, cash: CashState, parked: List<cz.flos.cor
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ReportBody(r: DailyReport, vatPayer: Boolean, onPrint: () -> Unit) {
+private fun ReportBody(r: DailyReport, vatPayer: Boolean, onPrint: () -> Unit, onExport: () -> Unit) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Card(Modifier.widthIn(max = 520.dp).fillMaxWidth().padding(top = 12.dp)) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -185,8 +194,13 @@ private fun ReportBody(r: DailyReport, vatPayer: Boolean, onPrint: () -> Unit) {
                 }
             }
         }
-        Button(onClick = onPrint, modifier = Modifier.padding(top = 16.dp)) {
-            Icon(Icons.Filled.Print, null); Text(tr("  Vytisknout uzávěrku"))
+        FlowRow(Modifier.padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = onPrint) {
+                Icon(Icons.Filled.Print, null); Text(tr("  Vytisknout uzávěrku"))
+            }
+            FilledTonalButton(onClick = onExport) {
+                Icon(Icons.Rounded.FileDownload, null); Text("  " + tr("Export do Excelu"))
+            }
         }
     }
 }
