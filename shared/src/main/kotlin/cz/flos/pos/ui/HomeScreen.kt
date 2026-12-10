@@ -101,6 +101,7 @@ fun HomeScreen(vm: PosViewModel, open: (Screen) -> Unit) {
     val allOpen by vm.openOrders.collectAsState()
     val openOrders = remember(allOpen) { allOpen.filterNot { it.sale.isParked } }
     val parked by vm.parkedBills.collectAsState()
+    val drivers by vm.driverBoard.collectAsState()
     var now by remember { mutableStateOf(LocalDateTime.now()) }
     LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(30_000); now = LocalDateTime.now() } }
 
@@ -159,6 +160,9 @@ fun HomeScreen(vm: PosViewModel, open: (Screen) -> Unit) {
                         HomeTile(tr("Statistiky"), Icons.Rounded.BarChart, FlosColors.Plum, Screen.STATS),
                         HomeTile(tr("Statistiky účtenek"), Icons.Rounded.QueryStats, FlosColors.Sky, Screen.RECEIPT_STATS),
                         HomeTile(tr("Kuchyně"), Icons.Rounded.SoupKitchen, FlosColors.Tomato, Screen.KITCHEN),
+                        // Drivers (switched on in the back office): how many are on the road.
+                        HomeTile(tr("Řidiči"), Icons.Rounded.DeliveryDining, FlosColors.Lapis, Screen.DRIVERS,
+                            drivers.drivers.count { it.status == cz.flos.core.Drivers.OUT || it.status == cz.flos.core.Drivers.RETURNING }.takeIf { it > 0 }?.let { tr("%d na cestě", it) }),
                         HomeTile(tr("Rezervace"), Icons.Rounded.EventSeat, FlosColors.Basil, Screen.RESERVATIONS),
                         HomeTile(tr("Zákazníci"), Icons.Rounded.Groups, FlosColors.Sky, Screen.CUSTOMERS),
                         HomeTile(tr("Nabídky a zakázky"), Icons.Rounded.RequestQuote, FlosColors.GoldDeep, Screen.DOCUMENTS),

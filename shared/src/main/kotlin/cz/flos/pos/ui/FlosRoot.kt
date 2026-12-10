@@ -88,6 +88,7 @@ enum class Screen(val label: String, val icon: ImageVector, val onPhoneBar: Bool
     HELP("Nápověda", Icons.AutoMirrored.Rounded.HelpOutline, false),
     PARKED("Parkoviště QR", Icons.Rounded.LocalParking, false),
     PARKED_CASH("Parkoviště Hotově", Icons.Rounded.LocalParking, false),
+    DRIVERS("Řidiči", Icons.Rounded.DeliveryDining, false),
 }
 
 /** Navigation icon with the number of unpaid orders on the Orders tab. */
@@ -172,6 +173,8 @@ private fun FlosRoot(vm: PosViewModel) {
         OrderControlBar(vm)
         // A bank payment that just arrived: big and green, on every screen.
         PaymentArrivedBanner(vm)
+        // A driver is back in a few minutes (Řidiči): red, on every screen, until tapped.
+        DriverAlertBanner(vm)
         Row(Modifier.fillMaxSize()) {
             if (wide) NavigationRail(Modifier.verticalScroll(rememberScrollState())) {
                 Screen.entries.filter { it.onPhoneBar }.forEach { s ->
@@ -218,6 +221,7 @@ private fun FlosRoot(vm: PosViewModel) {
                 Screen.HELP -> HelpScreen(open = open)
                 Screen.PARKED -> ParkedScreen(vm, cz.flos.core.ParkedBills.Kind.QR, onEdit = { open(Screen.SELL) })
                 Screen.PARKED_CASH -> ParkedScreen(vm, cz.flos.core.ParkedBills.Kind.CASH, onEdit = { open(Screen.SELL) })
+                Screen.DRIVERS -> DriversScreen(vm)
             }
             }
         }

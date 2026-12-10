@@ -907,4 +907,136 @@ pages.testdata = async (main) => {
   };
 };
 
+// ---------- Drivers and when they are back (Řidiči) ----------
+const DRIVER_STATUS = { FREE: 'Volný', READY: 'Čeká na odjezd', OUT: 'Rozváží', RETURNING: 'Vrací se' };
+const b64bytes = (s) => { const b = atob(s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4)); return Uint8Array.from(b, (c) => c.charCodeAt(0)); };
+
+/** Notifications on this phone: a service worker, the browser's permission, then the subscription for the server. */
+async function pushSubscribe(key) {
+  if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
+    throw new Error('Tento prohlížeč oznámení neumí. Na iPhonu nejdřív přidejte tuto stránku na plochu (Sdílet → Přidat na plochu) a otevřete ji odtamtud.');
+  }
+  const reg = await navigator.serviceWorker.register('/push-sw.js');
+  await navigator.serviceWorker.ready;
+  if (await Notification.requestPermission() !== 'granted') throw new Error('Oznámení nejsou v prohlížeči povolena.');
+  const sub = (await reg.pushManager.getSubscription()) || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64bytes(key) });
+  await api('/push/subscribe', { method: 'POST', body: sub.toJSON() });
+}
+async function pushUnsubscribe() {
+  const reg = 'serviceWorker' in navigator ? await navigator.serviceWorker.getRegistration('/') : null;
+  const sub = reg && await reg.pushManager.getSubscription();
+  if (!sub) return;
+  await api('/push/unsubscribe', { method: 'POST', body: { endpoint: sub.endpoint } });
+  await sub.unsubscribe();
+}
+async function pushOnHere() {
+  try { const reg = await navigator.serviceWorker.getRegistration('/'); return !!(reg && await reg.pushManager.getSubscription()); } catch (e) { return false; }
+}
+
+function driverLinkDialog(name, path) {
+  const url = location.origin + path;
+  const d = $('#cdlg');
+  const msg = t('Odkaz pro řidiče') + ' (' + name + '): ' + url;
+  d.innerHTML = `<form><h2>Odkaz pro řidiče</h2><p><b>${esc(name)}</b></p>
+    <p class="muted">Pošlete odkaz řidiči do telefonu. Otevře ho v prohlížeči a může si ho přidat na plochu. Kdo má odkaz, vidí jeho objednávky, proto ho nikomu jinému neposílejte. Odkaz se zobrazí jen teď; když se ztratí, vytvořte nový.</p>
+    <input id="dl-url" readonly value="${esc(url)}">
+    <div class="actions"><button type="button" id="dl-copy">Kopírovat</button><button type="button" id="dl-wa">WhatsApp</button><button type="button" class="primary" id="dl-close">Hotovo</button></div></form>`;
+  $('#dl-copy', d).onclick = () => { $('#dl-url', d).select(); navigator.clipboard ? navigator.clipboard.writeText(url).then(() => toast(t('Zkopírováno'))) : document.execCommand('copy'); };
+  $('#dl-wa', d).onclick = () => window.open('https://wa.me/?text=' + encodeURIComponent(msg), '_blank', 'noopener');
+  $('#dl-close', d).onclick = () => { d.close(); route(); };
+  d.showModal();
+}
+
+function driverDialog(dr) {
+  const d = $('#cdlg');
+  d.innerHTML = `<form><h2>${dr ? 'Upravit řidiče' : 'Nový řidič'}</h2>
+    <label>Jméno<input name="name" required maxlength="80" value="${esc(dr ? dr.name : '')}"></label>
+    <label>Telefon<input name="phone" maxlength="40" value="${esc(dr ? dr.phone : '')}"></label>
+    ${dr ? `<label class="check"><input type="checkbox" name="active" ${dr.active ? 'checked' : ''}> Aktivní (vidí ho pokladna)</label>` : ''}
+    <div class="actions"><button type="button" id="cancel">Zrušit</button><button class="primary">Uložit</button></div></form>`;
+  $('#cancel', d).onclick = () => d.close();
+  $('form', d).onsubmit = async (e) => {
+    e.preventDefault(); const f = new FormData(e.target);
+    try {
+      if (dr) { await api('/drivers/' + dr.id, { method: 'PUT', body: { name: f.get('name'), phone: f.get('phone'), active: f.get('active') === 'on' } }); d.close(); route(); }
+      else { const l = await api('/drivers', { method: 'POST', body: { name: f.get('name'), phone: f.get('phone') } }); driverLinkDialog(f.get('name'), l.path); }
+    } catch (err) { toast(t(err.message)); }
+  };
+  d.showModal();
+}
+
+function driverBoardHtml(board) {
+  const now = Date.now();
+  const rows = board.drivers.map((v) => {
+    const mins = v.etaAt ? Math.max(0, Math.ceil((v.etaAt - now) / 60000)) : null;
+    const eta = (v.status === 'OUT' || v.status === 'RETURNING') && v.etaAt
+      ? `<b>${mins} min</b> <span class="muted">≈ ${new Date(v.etaAt).toLocaleTimeString(LOCALE, { hour: '2-digit', minute: '2-digit' })}${v.estimate ? ' · ' + t('odhad') : ''}</span>` : '—';
+    const orders = v.orders.map((o) => esc(o.ref || o.address) + (o.deliveredAt ? ' ✓' : '')).join(', ');
+    return `<tr><td><b>${esc(v.name)}</b></td><td><span class="badge">${t(DRIVER_STATUS[v.status] || v.status)}</span></td><td>${orders || '—'}</td><td>${eta}</td></tr>`;
+  }).join('');
+  return `<table><thead><tr><th>Řidič</th><th>Stav</th><th>Objednávky</th><th>Zpět za</th></tr></thead><tbody>${rows || '<tr><td colspan="4" class="muted">Žádní řidiči</td></tr>'}</tbody></table>`;
+}
+
+pages.drivers = async (main) => {
+  const d = await api('/drivers');
+  const s = d.settings;
+  const here = await pushOnHere();
+  main.innerHTML = `<h1>Řidiči</h1>
+    <p class="muted">Kdy se řidič vrátí: pokladna mu předá objednávku (Objednávky → Řidič), řidič v telefonu otevře svůj odkaz a ťuká Odjíždím, Doručeno, Vracím se. Během jízdy telefon posílá polohu a back office spočítá čas návratu podle Google Maps. Pár minut před návratem upozorní pokladna i váš telefon, aby kuchyně stihla další pizzy.</p>
+    ${d.routing ? '' : '<p class="error">Chybí klíč Google Maps (FLOS_ROUTING_KEY v Plesku). Čas návratu je zatím jen hrubý odhad.</p>'}
+    <h2>Teď</h2><div id="dr-board">${driverBoardHtml(d.board)}</div>
+    <div class="grid" style="grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); margin-top: 16px">
+      <div class="card"><h2>Nastavení</h2>
+        <label class="check"><input type="checkbox" id="dr-on" ${s.enabled ? 'checked' : ''}> Zapnuto</label>
+        <label>Adresa restaurace (kam se řidiči vracejí)<input id="dr-home" value="${esc(s.homeAddress)}"></label>
+        <label>Město pro adresy bez města (např. Opava)<input id="dr-city" value="${esc(s.city)}"></label>
+        <label>Upozornit minut před návratem<input id="dr-min" type="number" min="1" max="30" value="${s.alertMinutes}"></label>
+        <label class="check"><input type="checkbox" id="dr-leave" ${s.notifyLeave ? 'checked' : ''}> Oznámení i při odjezdu řidiče</label>
+        <div class="actions"><button class="primary" id="dr-save">Uložit</button></div></div>
+      <div class="card"><h2>Oznámení na telefonu</h2>
+        <p class="muted">Otevřete tuto stránku na svém telefonu a zapněte oznámení. Na iPhonu ji nejdřív přidejte na plochu (Sdílet → Přidat na plochu) a otevřete z plochy.</p>
+        <p>${here ? '✓ <span>Na tomto zařízení zapnuto</span>' : '<span class="muted">Na tomto zařízení vypnuto</span>'} · <span>Telefonů s oznámením</span>: ${d.pushPhones}</p>
+        <div class="actions">${here ? '<button class="ghost" id="push-off">Vypnout</button><button class="ghost" id="push-test">Vyzkoušet</button>' : '<button class="primary" id="push-on">Zapnout oznámení</button>'}</div></div>
+    </div>
+    <h2>Řidiči</h2>
+    <div class="actions"><button class="primary" id="dr-add">Přidat řidiče</button></div>
+    <table><thead><tr><th>Jméno</th><th>Telefon</th><th>Poloha</th><th>Stav</th><th></th></tr></thead><tbody>
+    ${d.drivers.map((r) => `<tr data-id="${r.id}"><td><b>${esc(r.name)}</b></td><td>${esc(r.phone)}</td>
+      <td>${r.consentAt ? '<span>souhlas</span> ' + dt(r.consentAt) : '<span class="muted">čeká na souhlas</span>'}</td>
+      <td>${r.active ? '<span>Aktivní</span>' : '<span class="muted">Neaktivní</span>'}</td>
+      <td><button class="dr-edit">Upravit</button> <button class="dr-link">Nový odkaz</button> <button class="dr-del danger">Smazat</button></td></tr>`).join('') || '<tr><td colspan="5" class="muted">Zatím žádní řidiči</td></tr>'}
+    </tbody></table>
+    <p class="muted">Poloha se posílá jen během jízdy (od Odjíždím do Jsem zpět) a maže se 24 hodin po jízdě, stejně jako adresy a jména zákazníků u rozvozů. Pokladna i back office ukazují jen čas návratu, ne mapu.</p>`;
+
+  $('#dr-save').onclick = async () => {
+    try {
+      await api('/driver-settings', { method: 'PUT', body: { enabled: $('#dr-on').checked, homeAddress: $('#dr-home').value, city: $('#dr-city').value, alertMinutes: Number($('#dr-min').value) || 5, notifyLeave: $('#dr-leave').checked } });
+      toast(t('Uloženo')); route();
+    } catch (e) { toast(t(e.message)); }
+  };
+  const on = (id, fn) => { const b = $(id); if (b) b.onclick = fn; };
+  on('#push-on', async () => { try { await pushSubscribe(d.pushKey); toast(t('Oznámení zapnuta')); route(); } catch (e) { toast(t(e.message)); } });
+  on('#push-off', async () => { try { await pushUnsubscribe(); toast(t('Oznámení vypnuta')); route(); } catch (e) { toast(t(e.message)); } });
+  on('#push-test', async () => { try { await api('/push/test', { method: 'POST', body: {} }); toast(t('Odesláno')); } catch (e) { toast(t(e.message)); } });
+  $('#dr-add').onclick = () => driverDialog(null);
+  main.querySelectorAll('tr[data-id]').forEach((tr) => {
+    const r = d.drivers.find((x) => String(x.id) === tr.dataset.id);
+    $('.dr-edit', tr).onclick = () => driverDialog(r);
+    $('.dr-link', tr).onclick = async () => {
+      if (!confirm(t('Starý odkaz přestane fungovat. Vytvořit nový?'))) return;
+      try { const l = await api('/drivers/' + r.id + '/link', { method: 'POST', body: {} }); driverLinkDialog(r.name, l.path); } catch (e) { toast(t(e.message)); }
+    };
+    $('.dr-del', tr).onclick = async () => {
+      if (!confirm(t('Smazat řidiče? Jeho odkaz přestane fungovat.'))) return;
+      try { await api('/drivers/' + r.id, { method: 'DELETE' }); route(); } catch (e) { toast(t(e.message)); }
+    };
+  });
+  // The board refreshes while the page is open.
+  clearInterval(pages.drivers.timer);
+  pages.drivers.timer = setInterval(async () => {
+    if (location.hash !== '#drivers' || !$('#dr-board')) return clearInterval(pages.drivers.timer);
+    try { $('#dr-board').innerHTML = driverBoardHtml((await api('/drivers')).board); } catch (e) { /* next time */ }
+  }, 20000);
+};
+
 start();

@@ -63,6 +63,9 @@ fun OrdersScreen(vm: PosViewModel, onEdit: () -> Unit) {
     var cancelling by remember { mutableStateOf<SaleWithItems?>(null) }
     var handing by remember { mutableStateOf<SaleWithItems?>(null) }
     var moving by remember { mutableStateOf<SaleWithItems?>(null) }
+    var toDriver by remember { mutableStateOf<SaleWithItems?>(null) }
+    val drivers by vm.driverBoard.collectAsState()
+    toDriver?.let { sw -> AssignDriverDialog(vm, sw, onDismiss = { toDriver = null }) }
     moving?.let { sw -> MoveToTableDialog(vm, exclude = sw.sale.tableName, onDismiss = { moving = null }) { t -> vm.moveOrderToTable(sw, t); moving = null } }
     val fmt = remember { SimpleDateFormat("d.M. HH:mm", Locale.forLanguageTag("cs-CZ")) }
 
@@ -123,6 +126,8 @@ fun OrdersScreen(vm: PosViewModel, onEdit: () -> Unit) {
                                 TextButton(onClick = { paying = sw }) { Text(tr("Jiná platba…")) }
                                 TextButton(onClick = { vm.editOrder(sw); onEdit() }) { Icon(Icons.Rounded.Edit, null); Text(tr(" Upravit")) }
                                 TextButton(onClick = { vm.reprintOrder(sw) }) { Icon(Icons.Rounded.Print, null); Text(tr(" Tisk")) }
+                                // Drivers on (back office → Řidiči): hand the delivery to one; their phone shows it.
+                                if (drivers.enabled) TextButton(onClick = { toDriver = sw }) { Icon(Icons.Rounded.DeliveryDining, null); Text(tr(" Řidič…")) }
                                 if (vm.settings.collectAsState().value.tableList.isNotEmpty())
                                     TextButton(onClick = { moving = sw }) { Text(tr("Na stůl…")) }
                                 TextButton(onClick = { cancelling = sw }) { Icon(Icons.Rounded.Block, null); Text(tr(" Nezaplaceno – zrušit")) }

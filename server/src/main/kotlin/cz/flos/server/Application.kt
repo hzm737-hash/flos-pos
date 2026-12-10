@@ -6,6 +6,7 @@ import io.ktor.serialization.kotlinx.json.json
 import io.ktor.server.application.Application
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.application.install
+import kotlinx.coroutines.launch
 import io.ktor.server.http.content.staticResources
 import io.ktor.server.plugins.autohead.AutoHeadResponse
 import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
@@ -36,8 +37,23 @@ val FlosJson = Json { ignoreUnknownKeys = true; encodeDefaults = true; explicitN
  *   database has no users yet: the first person to sign up becomes the owner, and after that new
  *   people are added by the owner under Users. Set FLOS_OPEN_SIGNUP=true to allow anyone to sign up.
  */
-fun Application.flosModule(db: Db, openSignup: Boolean = false, webOrigins: List<String> = webOriginsFromEnv(), customerApp: Boolean = customerAppFromEnv()) {
+fun Application.flosModule(
+    db: Db, openSignup: Boolean = false, webOrigins: List<String> = webOriginsFromEnv(), customerApp: Boolean = customerAppFromEnv(),
+    router: Router? = GoogleRouter.fromEnv(),
+    push: ((Long, PushMessage) -> Unit)? = null,
+    driverTicker: Boolean = true,
+    clock: () -> Long = System::currentTimeMillis,
+) {
     installHardening()
+    // Drivers and the time of their return; notifications go out in the background.
+    val sendPush: (Long, PushMessage) -> Unit = push ?: { org, msg -> launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { WebPush.notifyOrg(db, org, msg) } }; Unit }
+    val drivers = DriverService(db, router, sendPush, clock)
+    if (driverTicker) launch(kotlinx.coroutines.Dispatchers.IO) {
+        while (true) {
+            kotlinx.coroutines.delay(20_000)
+            runCatching { drivers.tick() }.onFailure { environment.log.warn("Drivers tick failed", it) }
+        }
+    }
     val throttle = Throttle()
     // HEAD requests get the same answer as GET without a body (Google Play checks the privacy page with HEAD).
     install(AutoHeadResponse)
@@ -73,6 +89,8 @@ fun Application.flosModule(db: Db, openSignup: Boolean = false, webOrigins: List
         availabilityRoutes(db, webOrigins)
         publicImageRoutes(db)
         appDownloadRoutes(db)
+        /** The driver's phone page (secret link, no login). */
+        driverPageRoutes(drivers)
         route("/api/v1") {
             authRoutes(db, openSignup, throttle)
             orgRoutes(db)
@@ -98,6 +116,8 @@ fun Application.flosModule(db: Db, openSignup: Boolean = false, webOrigins: List
             testDataAdminRoutes(db)
             webCustomerAdminRoutes(db)
             webCustomerDeviceRoutes(db)
+            driverDeviceRoutes(db, drivers)
+            driverAdminRoutes(db, drivers)
         }
     }
 }

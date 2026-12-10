@@ -190,6 +190,19 @@ class BackOfficeClient(baseUrl: String, private val token: String? = null, priva
     /** Forgets a website customer (consent withdrawn or asked to be erased). */
     fun deleteWebCustomer(id: Long): Boolean = request("DELETE", "/device/web-customers/$id", null, BoOk.serializer()).ok
 
+    /** The drivers, where they are and when they are back (Řidiči); [cz.flos.core.DriverBoard.enabled] false when switched off. */
+    fun drivers(): cz.flos.core.DriverBoard = request("GET", "/device/drivers", null, cz.flos.core.DriverBoard.serializer())
+
+    /** Hands a delivery to a driver; it appears on the driver's phone. */
+    fun assignToDriver(driverId: Long, order: cz.flos.core.DriverOrderIn): Boolean =
+        request("POST", "/device/drivers/$driverId/orders", json.encodeToString(cz.flos.core.DriverOrderIn.serializer(), order), BoOk.serializer()).ok
+
+    /** Takes a delivery back from the driver (handed to the wrong one, or cancelled). */
+    fun removeDriverOrder(id: Long): Boolean = request("DELETE", "/device/driver-orders/$id", null, BoOk.serializer()).ok
+
+    /** The driver is back (tapped on the till when the driver forgot to on the phone). */
+    fun driverBack(driverId: Long): Boolean = request("POST", "/device/drivers/$driverId/back", null, BoOk.serializer()).ok
+
     /** Tables with an open bill on this till, so their guests may still order after hours. */
     fun sendOpenTables(tables: List<String>) {
         request("PUT", "/device/open-tables", json.encodeToString(cz.flos.core.OpenTables.serializer(), cz.flos.core.OpenTables(tables)), BoOk.serializer())

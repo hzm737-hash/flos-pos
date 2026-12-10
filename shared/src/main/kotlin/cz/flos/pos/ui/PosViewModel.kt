@@ -208,6 +208,16 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
         if (!flos.platform.openUrl(u.url)) _messages.tryEmit(tr("Odkaz se nepodařilo otevřít: %s", u.url))
     }
 
+    // ---- Drivers and when they are back (Řidiči) ----
+    private val _driverBoard = MutableStateFlow(cz.flos.core.DriverBoard())
+    /** The drivers as the back office keeps them: status, deliveries, when they are back. */
+    val driverBoard: StateFlow<cz.flos.core.DriverBoard> = _driverBoard.asStateFlow()
+    private val _driverAlert = MutableStateFlow<cz.flos.core.DriverView?>(null)
+    /** "Marek bude zpět za 4 min": shown on every screen until tapped away. */
+    val driverAlert: StateFlow<cz.flos.core.DriverView?> = _driverAlert.asStateFlow()
+    /** Trips whose alert was already shown on this till. */
+    private val driverAlertsShown = mutableSetOf<Long>()
+
     init {
         viewModelScope.launch { if (catalog.productCount() == 0) seedDemoData() }
 
@@ -254,6 +264,9 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
                         (s.on(cz.flos.pos.data.AdvFeature.QR_ORDERING) && s.tableMenuUrl.isNotBlank()))) pollWebOrders()
                 // Table reservations from the website (Pokročilé nastavení → Rezervace z webu).
                 if (s.paired && s.on(cz.flos.pos.data.AdvFeature.WEB_RESERVATIONS)) pollWebReservations()
+                // Drivers and when they are back (switched on in the back office → Řidiči): every 10 s while on,
+                // otherwise once a minute to notice it was switched on.
+                if (s.paired && (_driverBoard.value.enabled || round % 6 == 1)) pollDrivers()
                 delay(10_000)
             }
         }
@@ -1709,6 +1722,61 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
         }
     }
     private val webTaking = java.util.Collections.synchronizedSet(mutableSetOf<Long>())
+
+    // ---- Drivers and when they are back (Řidiči); their state is declared before init (the loop there reads it) ----
+    private suspend fun pollDrivers() {
+        val board = runCatching { withContext(Dispatchers.IO) { boClient().drivers() } }.getOrNull() ?: return
+        _driverBoard.value = board
+        if (!board.enabled) return
+        val due = board.drivers.firstOrNull { it.alert && it.tripId != null && it.tripId !in driverAlertsShown } ?: return
+        board.drivers.filter { it.alert }.mapNotNullTo(driverAlertsShown) { it.tripId }
+        _driverAlert.value = due
+        platform.beep()
+        delay(400)
+        platform.beep()
+    }
+
+    fun refreshDrivers() = viewModelScope.launch { pollDrivers() }
+
+    fun dismissDriverAlert() { _driverAlert.value = null }
+
+    /**
+     * Hands an unpaid delivery order to a driver: the address (from the order's note or typed), the
+     * customer, the amount and how they pay go to the driver's phone.
+     */
+    fun assignToDriver(sw: SaleWithItems, driver: cz.flos.core.DriverView, address: String) = viewModelScope.launch {
+        val s = sw.sale
+        val web = cz.flos.core.WebOrders.variableSymbol(s.note)
+        val order = cz.flos.core.DriverOrderIn(
+            ref = if (web != null) "WEB $web" else "Obj. č. ${s.orderNumber ?: 0}",
+            address = address.trim(),
+            label = sw.items.joinToString(", ") { "${cz.flos.core.Qty.format(it.quantity)}× ${it.name}" },
+            customer = cz.flos.core.Drivers.customerFromNote(s.note).orEmpty(),
+            phone = cz.flos.core.Drivers.phoneFromNote(s.note).orEmpty(),
+            amount = s.total,
+            payment = cz.flos.core.Drivers.paymentFromNote(s.note) ?: if (web != null) "QR / hotově" else "",
+            note = cz.flos.core.Drivers.remarkFromNote(s.note).orEmpty(),
+        )
+        val r = runCatching { withContext(Dispatchers.IO) { boClient().assignToDriver(driver.id, order) } }
+        if (r.isSuccess) _messages.tryEmit(tr("Předáno řidiči %s", driver.name))
+        else _messages.tryEmit(tr("Řidiči se nepodařilo předat: %s", r.exceptionOrNull()?.message ?: ""))
+        pollDrivers()
+    }
+
+    /** The driver is back (forgot to tap "Jsem zpět" on the phone). */
+    fun driverBack(driver: cz.flos.core.DriverView) = viewModelScope.launch {
+        runCatching { withContext(Dispatchers.IO) { boClient().driverBack(driver.id) } }
+            .onFailure { _messages.tryEmit(tr("Nepodařilo se: %s", it.message ?: "")) }
+        if (_driverAlert.value?.id == driver.id) _driverAlert.value = null
+        pollDrivers()
+    }
+
+    /** Takes a delivery back from a driver. */
+    fun removeDriverOrder(id: Long) = viewModelScope.launch {
+        runCatching { withContext(Dispatchers.IO) { boClient().removeDriverOrder(id) } }
+            .onFailure { _messages.tryEmit(tr("Nepodařilo se: %s", it.message ?: "")) }
+        pollDrivers()
+    }
 
     /** Fetches new web orders; the staff always confirm them, because the customer waits for a time. */
     private suspend fun pollWebOrders() {
