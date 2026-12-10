@@ -19,6 +19,10 @@ services:
       DATABASE_PASSWORD: ${FLOS_DB_PASSWORD:-change-me}
       # Restaurant websites that may send delivery and pick-up orders, comma separated.
       FLOS_WEB_ORIGINS: ${FLOS_WEB_ORIGINS:-}
+      # Google Maps Platform key (Routes API) for the drivers' time of return (Řidiči); empty = rough estimates.
+      FLOS_ROUTING_KEY: ${FLOS_ROUTING_KEY:-}
+      # At most this many routes a day (default 300, inside Google's 10,000 free a month).
+      FLOS_ROUTING_DAILY_MAX: ${FLOS_ROUTING_DAILY_MAX:-300}
     ports:
       - "8080:8080"
     depends_on:

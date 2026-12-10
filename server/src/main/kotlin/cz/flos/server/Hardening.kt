@@ -24,7 +24,8 @@ fun Application.installHardening(maxBodyBytes: Long = MAX_BODY_BYTES) {
         h.append("X-Content-Type-Options", "nosniff")
         h.append("X-Frame-Options", "DENY")
         h.append("Referrer-Policy", "no-referrer")
-        h.append("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()")
+        // Only the driver's page may ask for the position (Řidiči), nothing else.
+        h.append("Permissions-Policy", "camera=(), microphone=(), geolocation=${if (path.startsWith("/rid/")) "(self)" else "()"}, payment=()")
         h.append("Cross-Origin-Opener-Policy", "same-origin")
         if (path.startsWith("/api/")) {
             h.append("Cache-Control", "no-store")

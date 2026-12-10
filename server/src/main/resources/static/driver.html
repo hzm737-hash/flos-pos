@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1d3557">
+<meta name="robots" content="noindex">
+<title>Flos – řidič</title>
+<style>
+  :root { --bg: #fbf7f0; --card: #fff; --ink: #1f2933; --muted: #6b7280; --blue: #1565c0; --green: #2e7d32; --red: #c0392b; --line: #e7e1d6; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 16px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--ink); }
+  main { max-width: 520px; margin: 0 auto; padding: 16px 16px calc(24px + env(safe-area-inset-bottom)); }
+  header { display: flex; align-items: baseline; gap: 8px; }
+  h1 { font-size: 24px; margin: 4px 0 0; flex: 1; }
+  .muted { color: var(--muted); font-size: 14px; }
+  .chip { display: inline-block; padding: 4px 10px; border-radius: 99px; font-size: 13px; font-weight: 600; background: #eef2f7; }
+  .chip.OUT { background: #fdecea; color: var(--red); } .chip.RETURNING { background: #e3f0fd; color: var(--blue); } .chip.FREE { background: #e8f5e9; color: var(--green); }
+  .eta { margin: 12px 0; padding: 14px 16px; border-radius: 18px; background: var(--card); border: 1px solid var(--line); display: flex; justify-content: space-between; align-items: center; }
+  .eta b { font-size: 26px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 18px; padding: 14px 16px; margin: 10px 0; }
+  .card.done { opacity: .55; }
+  .card.next { border-style: dashed; }
+  .card h2 { font-size: 18px; margin: 0 0 4px; }
+  .card a { color: var(--blue); }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+  button, .btn { border: 0; border-radius: 16px; padding: 16px; font-size: 18px; font-weight: 700; width: 100%; color: #fff; background: var(--blue); cursor: pointer; text-decoration: none; text-align: center; display: block; }
+  button:disabled { background: #b8bec7; }
+  button.green { background: var(--green); } button.red { background: var(--red); } .ghost { background: transparent; color: var(--blue); border: 1px solid var(--line); font-size: 15px; padding: 10px; }
+  .small { padding: 10px 14px; font-size: 15px; width: auto; flex: 1; }
+  .notice { background: #e8f5e9; border-radius: 16px; padding: 12px 14px; font-size: 14px; margin-top: 16px; }
+  .warn { background: #fff4e5; }
+  .error { color: var(--red); font-weight: 600; }
+  .lang { display: block; margin: 24px auto 0; background: none; color: var(--muted); border: 0; font-size: 14px; font-weight: 500; width: auto; padding: 8px; }
+</style>
+</head>
+<body>
+<main id="main"><p class="muted">Načítám…</p></main>
+<script src="/driver.js"></script>
+</body>
+</html>

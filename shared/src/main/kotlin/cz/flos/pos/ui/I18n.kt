@@ -15,7 +15,7 @@ enum class Language(val code: String, val label: String) {
 object I18n {
     @Volatile var language: Language = Language.CS
 
-    private fun en(cs: String): String? = En.strings[cs] ?: EnRound6.strings[cs] ?: EnFixes.strings[cs]
+    private fun en(cs: String): String? = En.strings[cs] ?: EnRound6.strings[cs] ?: EnFixes.strings[cs] ?: EnDrivers.strings[cs]
 
     fun tr(cs: String, vararg args: Any?): String {
         if (language != Language.EN) return if (args.isEmpty()) cs else String.format(Locale.ROOT, cs, *args)
