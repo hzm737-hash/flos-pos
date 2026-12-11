@@ -519,7 +519,8 @@ private fun CartPanel(vm: PosViewModel, cart: Cart, onPay: () -> Unit, onPark: (
         }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
             val w = Modifier.weight(1f)
-            SmallAction(Icons.Rounded.ReceiptLong, tr("Předúčet"), enabled = !cart.isEmpty(), modifier = w) { vm.printPreBill() }
+            val preBillBusy = isPrinting(vm, PRE_BILL_KEY)
+            SmallAction(Icons.Rounded.ReceiptLong, if (preBillBusy) tr("Tisknu…") else tr("Předúčet"), enabled = !cart.isEmpty() && !preBillBusy, modifier = w) { vm.printPreBill() }
             SmallAction(Icons.Rounded.DeliveryDining, tr("Odložit"), enabled = !cart.isEmpty(), modifier = w, onClick = onPark)
             SmallAction(Icons.Rounded.CallSplit, tr("Rozdělit"), enabled = !cart.isEmpty(), modifier = w, onClick = onSplit)
             if (settings.tableList.isNotEmpty()) SmallAction(Icons.Rounded.TableRestaurant, tr("Na stůl"), enabled = !cart.isEmpty(), modifier = w) { tablePick = true }
