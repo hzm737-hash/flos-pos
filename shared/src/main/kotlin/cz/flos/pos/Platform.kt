@@ -34,6 +34,12 @@ interface Platform {
     /** [speed] multiplies the safe sending rate of Bluetooth / COM printers (1 = normal). */
     suspend fun printLocal(type: PrinterType, address: String, data: ByteArray, speed: Int = 1)
 
+    /**
+     * Opens the link to a local printer ahead of time (a screen that prints was opened), so the first
+     * print does not wait for it. Android Bluetooth only; elsewhere nothing to do.
+     */
+    fun warmUpPrinter(type: PrinterType, address: String) {}
+
     /** Asks for an early retry of EET sending after a failure. */
     fun scheduleEetRetry()
 

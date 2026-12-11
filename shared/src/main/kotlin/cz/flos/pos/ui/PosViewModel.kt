@@ -1306,7 +1306,7 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
         val qr = if (s.iban == null) null else runCatching { qrFor(cart.total, qrSymbolFor(cart, order), "${s.businessName} platba") }.getOrNull()
         val doc = Receipt(order?.parkedLabel.orEmpty(), LocalDateTime.now(), s.cashier, cart, PaymentMethod.CARD, qr = qr, note = note.orEmpty(),
             kind = DocumentKind.PRE_BILL)
-        printBlocks(ReceiptLayout(s.paperWidth.chars).layout(s.business, doc), tr("Předběžný účet vytištěn"))
+        printBlocks(ReceiptLayout(s.paperWidth.chars).layout(s.business, doc), tr("Předběžný účet vytištěn"), key = PRE_BILL_KEY)
     }
 
     /**
@@ -1358,7 +1358,7 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
         val qr = webVs?.let { runCatching { qrFor(cart.total, it, "${s.businessName} objednavka WEB $it") }.getOrNull() }
         val doc = Receipt((sale.orderNumber ?: 0).toString(), opened, sale.cashier, cart, PaymentMethod.CARD, qr = qr, note = sale.note,
             kind = DocumentKind.ORDER)
-        printBlocks(ReceiptLayout(s.paperWidth.chars).layout(s.business, doc), tr("Objednávka vytištěna"))
+        printBlocks(ReceiptLayout(s.paperWidth.chars).layout(s.business, doc), tr("Objednávka vytištěna"), key = orderPrintKey(sale.id))
         printProfiles(orderCart = cart, title = sale.tableName?.let { tr("Stůl %s", it) } ?: tr("Obj. %d", sale.orderNumber ?: 0),
             table = sale.tableName, waiter = sale.cashier, note = sale.note,
             time = opened.format(java.time.format.DateTimeFormatter.ofPattern("H:mm")))
@@ -1423,7 +1423,7 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
         val doc = Receipt(label, opened, sale.cashier, cart, PaymentMethod.CARD, qr = qr,
             note = listOfNotNull(sale.tableName?.let { "Stůl $it" }, sale.note.takeIf { it.isNotBlank() }).joinToString("\n"),
             kind = DocumentKind.PRE_BILL)
-        printBlocks(ReceiptLayout(s.paperWidth.chars).layout(s.business, doc), tr("Účet %s zaparkován, předúčet vytištěn", label))
+        printBlocks(ReceiptLayout(s.paperWidth.chars).layout(s.business, doc), tr("Účet %s zaparkován, předúčet vytištěn", label), key = orderPrintKey(sale.id))
     }
 
     /** "účet P-0007" for a parked bill, "objednávka č. 12" for any other open order. */
@@ -2047,6 +2047,9 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
         sw.sale.customerId?.let { id -> viewModelScope.launch { _customer.value = customerDao.get(id) } }
     }
 
+    /** Parked bills cancelled since [from], for T-Park (they stay there struck out). */
+    fun cancelledParkedSince(from: Long) = salesDao.cancelledParkedSince(from)
+
     /** Cancels an unpaid order. It stays in history as cancelled; nothing is sent to EET. */
     fun cancelOrder(sw: SaleWithItems, reason: String) = viewModelScope.launch {
         if (!allow(cz.flos.core.Permission.CANCEL_ORDER)) return@launch
@@ -2112,7 +2115,7 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
 
     fun reprint(sw: SaleWithItems) = viewModelScope.launch {
         val s = settings.value
-        printBlocks(ReceiptLayout(s.paperWidth.chars).layout(s.business, receiptOf(sw)), tr("Kopie vytištěna"))
+        printBlocks(ReceiptLayout(s.paperWidth.chars).layout(s.business, receiptOf(sw)), tr("Kopie vytištěna"), key = salePrintKey(sw.sale.id))
     }
 
     /**
@@ -2420,13 +2423,36 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
         jobs.forEach { (job, skip) -> if (print) job() else skip() }
     }
 
-    private fun printBlocks(blocks: List<ReceiptBlock>, okMessage: String, drawer: Boolean = false) {
+    /** Opens the Bluetooth link to the main printer early, when a screen that prints is opened. */
+    fun warmUpPrinter() {
         val s = settings.value
+        if (printer.isConfigured(s)) platform.warmUpPrinter(s.printerType, s.printerAddress)
+    }
+
+    /** What the main printer is printing now: one key per document ("sale:12", "order:5", "prebill"); a button shows it as busy. */
+    private val _printing = MutableStateFlow<Set<String>>(emptySet())
+    val printing: StateFlow<Set<String>> = _printing.asStateFlow()
+
+    /**
+     * Prints on the main printer. The same document (same [key], or the same content without a key) is not
+     * sent again while it is still printing: a second tap on a slow printer used to print it twice. Once it
+     * is done it can be printed again.
+     */
+    private fun printBlocks(blocks: List<ReceiptBlock>, okMessage: String, drawer: Boolean = false, key: String? = null) {
+        val s = settings.value
+        val bytes = EscPosEncoder(s.paperWidth, s.charset, nativeQr = s.printerNativeQr).encode(blocks, openDrawer = drawer)
+        val id = key ?: ("job:" + bytes.contentHashCode())
+        while (true) {
+            val now = _printing.value
+            if (id in now) { _messages.tryEmit(tr("Tisk už probíhá…")); return }
+            if (_printing.compareAndSet(now, now + id)) break
+        }
         viewModelScope.launch {
-            val bytes = EscPosEncoder(s.paperWidth, s.charset, nativeQr = s.printerNativeQr).encode(blocks, openDrawer = drawer)
-            runCatching { printer.print(s, bytes) }
-                .onSuccess { _messages.tryEmit(okMessage) }
-                .onFailure { _messages.tryEmit(tr("Tisk se nezdařil: %s", it.message)) }
+            try {
+                runCatching { printer.print(s, bytes) }
+                    .onSuccess { _messages.tryEmit(okMessage) }
+                    .onFailure { _messages.tryEmit(tr("Tisk se nezdařil: %s", it.message)) }
+            } finally { _printing.update { it - id } }
         }
     }
 
@@ -3009,3 +3035,8 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
         ).forEach { catalog.upsertProduct(it) }
     }
 }
+
+/** Keys of documents being printed (see [PosViewModel.printing]). */
+const val PRE_BILL_KEY = "prebill"
+fun salePrintKey(id: Long) = "sale:$id"
+fun orderPrintKey(id: Long) = "order:$id"

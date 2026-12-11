@@ -20,7 +20,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.DeliveryDining
 import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.Print
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -125,7 +124,7 @@ fun OrdersScreen(vm: PosViewModel, onEdit: () -> Unit) {
                                 ) { Text(tr("Zaplaceno QR")) }
                                 TextButton(onClick = { paying = sw }) { Text(tr("Jiná platba…")) }
                                 TextButton(onClick = { vm.editOrder(sw); onEdit() }) { Icon(Icons.Rounded.Edit, null); Text(tr(" Upravit")) }
-                                TextButton(onClick = { vm.reprintOrder(sw) }) { Icon(Icons.Rounded.Print, null); Text(tr(" Tisk")) }
+                                PrintTextButton(vm, orderPrintKey(sw.sale.id), tr(" Tisk")) { vm.reprintOrder(sw) }
                                 // Drivers on (back office → Řidiči): hand the delivery to one; their phone shows it.
                                 if (drivers.enabled) TextButton(onClick = { toDriver = sw }) { Icon(Icons.Rounded.DeliveryDining, null); Text(tr(" Řidič…")) }
                                 if (vm.settings.collectAsState().value.tableList.isNotEmpty())

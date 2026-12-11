@@ -88,6 +88,7 @@ enum class Screen(val label: String, val icon: ImageVector, val onPhoneBar: Bool
     HELP("Nápověda", Icons.AutoMirrored.Rounded.HelpOutline, false),
     PARKED("Parkoviště QR", Icons.Rounded.LocalParking, false),
     PARKED_CASH("Parkoviště Hotově", Icons.Rounded.LocalParking, false),
+    T_PARK("T-Park", Icons.Rounded.LocalParking, false),
     DRIVERS("Řidiči", Icons.Rounded.DeliveryDining, false),
 }
 
@@ -167,6 +168,13 @@ private fun FlosRoot(vm: PosViewModel) {
             LinearProgressIndicator(Modifier.fillMaxWidth())
             Text(text, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp))
         }
+        // Printing on the main printer: shown at once, so nobody taps "print" again while a slow printer works.
+        val printing by vm.printing.collectAsState()
+        if (busy == null && printing.isNotEmpty()) {
+            LinearProgressIndicator(Modifier.fillMaxWidth(), color = FlosColors.GoldDeep)
+            Text(tr("Tisknu…"), style = MaterialTheme.typography.labelMedium, color = FlosColors.GoldDeep,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp))
+        }
         // A new version in Google Play (Play build only).
         StoreUpdateBanner(vm)
         // Orders from the tables and the website: ringing, taken now or not, and "stop orders".
@@ -185,6 +193,10 @@ private fun FlosRoot(vm: PosViewModel) {
                         label = { Text(tr(s.label)) },
                     )
                 }
+            }
+            // Screens that print: the Bluetooth printer is connected now, not when the first print is asked for.
+            LaunchedEffect(screen) {
+                if (screen in PRINTING_SCREENS) vm.warmUpPrinter()
             }
             val needs = when (screen) {
                 Screen.SETTINGS, Screen.ADVANCED -> cz.flos.core.Permission.SETTINGS
@@ -221,6 +233,7 @@ private fun FlosRoot(vm: PosViewModel) {
                 Screen.HELP -> HelpScreen(open = open)
                 Screen.PARKED -> ParkedScreen(vm, cz.flos.core.ParkedBills.Kind.QR, onEdit = { open(Screen.SELL) })
                 Screen.PARKED_CASH -> ParkedScreen(vm, cz.flos.core.ParkedBills.Kind.CASH, onEdit = { open(Screen.SELL) })
+                Screen.T_PARK -> ParkedScreen(vm, null, onEdit = { open(Screen.SELL) })
                 Screen.DRIVERS -> DriversScreen(vm)
             }
             }
@@ -262,3 +275,6 @@ private fun NoPermission(what: String) {
             color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
+
+/** Screens from which receipts, pre-bills or tickets are printed (the printer is connected when one opens). */
+private val PRINTING_SCREENS = setOf(Screen.SELL, Screen.TABLES, Screen.ORDERS, Screen.PARKED, Screen.PARKED_CASH, Screen.T_PARK, Screen.HISTORY)

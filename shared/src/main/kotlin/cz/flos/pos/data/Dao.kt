@@ -117,6 +117,11 @@ interface SalesDao {
     @Query("SELECT * FROM sales WHERE parkedNumber IS NOT NULL AND status != 'OPEN' AND createdAt >= :from AND createdAt < :to")
     suspend fun parkedBetween(from: Long, to: Long): List<SaleEntity>
 
+    /** Parked bills cancelled since [from] (createdAt is the moment of cancelling), newest first, for T-Park. */
+    @Transaction
+    @Query("SELECT * FROM sales WHERE parkedNumber IS NOT NULL AND status = 'VOID' AND createdAt >= :from ORDER BY createdAt DESC")
+    fun cancelledParkedSince(from: Long): Flow<List<SaleWithItems>>
+
     /** Cash received for sales paid after [since] (cash is rounded to whole crowns). */
     @Query("SELECT COALESCE(SUM(CASE WHEN paymentParts IS NULL THEN received + tip ELSE cashPart END), 0) FROM sales WHERE status = 'PAID' AND (payment = 'CASH' OR paymentParts IS NOT NULL) AND createdAt > :since")
     fun cashReceivedSince(since: Long): Flow<Long>

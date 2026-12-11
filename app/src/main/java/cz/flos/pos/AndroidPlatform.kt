@@ -38,6 +38,10 @@ class AndroidPlatform(private val context: Context) : Platform {
 
     override suspend fun printLocal(type: PrinterType, address: String, data: ByteArray, speed: Int) = bluetooth.print(address, data, speed)
 
+    override fun warmUpPrinter(type: PrinterType, address: String) {
+        if (type == PrinterType.BLUETOOTH && address.isNotBlank()) bluetooth.warmUp(address)
+    }
+
     override fun scheduleEetRetry() = EetRetryWorker.scheduleSoon(context)
 
     @Composable

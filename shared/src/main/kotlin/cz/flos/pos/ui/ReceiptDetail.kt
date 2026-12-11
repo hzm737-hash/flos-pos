@@ -29,6 +29,7 @@ import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.ShoppingCart
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
@@ -246,8 +247,14 @@ internal fun ReceiptDetailDialog(
                     if (s.isOpen) Button(onClick = onEditOrder) {
                         Icon(Icons.Rounded.ShoppingCart, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(tr("Otevřít v košíku"))
                     }
-                    if (s.isPaid) Button(onClick = { vm.reprint(sw) }, enabled = vm.printer.isConfigured(settings)) {
-                        Icon(Icons.Rounded.Print, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(tr("Tisknout kopii"))
+                    if (s.isPaid) {
+                        // Orange "Tisknu…" until the printer is done; tapping again meanwhile does not print a second copy.
+                        val busy = isPrinting(vm, salePrintKey(s.id))
+                        Button(onClick = { if (!busy) vm.reprint(sw) }, enabled = vm.printer.isConfigured(settings),
+                            colors = if (busy) ButtonDefaults.buttonColors(containerColor = FlosColors.GoldDeep) else ButtonDefaults.buttonColors()) {
+                            if (busy) PrintingSpinner(androidx.compose.ui.graphics.Color.White) else Icon(Icons.Rounded.Print, null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp)); Text(if (busy) tr("Tisknu…") else tr("Tisknout kopii"))
+                        }
                     }
                 }
             }
