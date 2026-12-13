@@ -81,6 +81,22 @@ fun CashboxScreen(vm: PosViewModel, open: (Screen) -> Unit) {
                         }
                         if (cash.since > 0) Text(tr("Od poslední uzávěrky %s", Instant.ofEpochMilli(cash.since).atZone(ZoneId.systemDefault()).format(fmt)),
                             style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        // Several shifts a day: open, close, open again… Today's shifts, oldest first.
+                        var today by remember { mutableStateOf<List<PosViewModel.ShiftSpan>>(emptyList()) }
+                        androidx.compose.runtime.LaunchedEffect(cash) {
+                            val start = java.time.LocalDate.now().atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+                            today = vm.shiftSpans().filter { (it.to ?: Long.MAX_VALUE) >= start }.sortedBy { it.from }
+                        }
+                        if (today.isNotEmpty()) {
+                            val hm = DateTimeFormatter.ofPattern("H:mm")
+                            Text(tr("Směny dnes: %d", today.size), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                            today.forEachIndexed { i, sp ->
+                                val from = Instant.ofEpochMilli(sp.from).atZone(ZoneId.systemDefault()).format(hm)
+                                val to = sp.to?.let { Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).format(hm) } ?: tr("běží")
+                                Text("${i + 1}. $from – $to" + (sp.counted?.let { " · " + Money.format(it) } ?: ""),
+                                    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
                         if (cash.isOpen) {
                             CashLine(tr("Počáteční stav"), cash.float)
                             CashLine(tr("Hotovostní tržby"), cash.sales)

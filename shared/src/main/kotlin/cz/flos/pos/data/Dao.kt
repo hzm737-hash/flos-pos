@@ -100,6 +100,37 @@ interface SalesDao {
     @Query("SELECT * FROM sales WHERE status = 'PAID' AND createdAt >= :from AND createdAt < :to ORDER BY createdAt")
     suspend fun between(from: Long, to: Long): List<SaleWithItems>
 
+    /**
+     * Paid sales that were opened or paid in [from, to): the day close puts each on the day it was opened
+     * (a parked bill or an order paid on a later day still belongs to its own day).
+     */
+    @Transaction
+    @Query("SELECT * FROM sales WHERE status = 'PAID' AND ((createdAt >= :from AND createdAt < :to) OR (openedAt >= :from AND openedAt < :to)) ORDER BY createdAt")
+    suspend fun touching(from: Long, to: Long): List<SaleWithItems>
+
+    /** The bill that carries this QR variable symbol, newest first. */
+    @Query("SELECT * FROM sales WHERE variableSymbol = :vs ORDER BY createdAt DESC LIMIT 1")
+    suspend fun bySymbol(vs: String): SaleEntity?
+
+    /** A web order since [since] by its WEB number in the note ("WEB 57 · Rozvoz…"), newest first. */
+    @Query("SELECT * FROM sales WHERE note LIKE 'WEB ' || :id || ' %' AND COALESCE(openedAt, createdAt) >= :since ORDER BY createdAt DESC LIMIT 1")
+    suspend fun webOrder(id: String, since: Long): SaleEntity?
+
+    /** Erases a bill and its items (only for parked bills that were never paid: no receipt, nothing in EET). */
+    @Query("DELETE FROM sales WHERE id = :id AND status != 'PAID'")
+    suspend fun deleteUnpaidSale(id: Long)
+
+    @Query("SELECT status FROM sales WHERE id = :id")
+    suspend fun statusOf(id: Long): String?
+
+    @Transaction
+    suspend fun eraseUnpaid(id: Long) {
+        val status = statusOf(id) ?: return
+        if (status == SaleStatus.PAID.name) return
+        deleteItems(id)
+        deleteUnpaidSale(id)
+    }
+
     /** Everything in a period, newest first, for the history screen. Open orders are always included. */
     @Transaction
     @Query("SELECT * FROM sales WHERE (createdAt >= :from AND createdAt < :to) OR status = 'OPEN' ORDER BY createdAt DESC")

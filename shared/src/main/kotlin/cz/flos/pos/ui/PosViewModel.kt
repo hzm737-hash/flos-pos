@@ -105,6 +105,21 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
     val parkedBills: StateFlow<List<SaleWithItems>> = openOrders.map { list -> list.filter { it.sale.isParked } }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
+    /** Ticks every 10 minutes, so a bill becomes overdue without anything else changing. */
+    private val tenMinutes = kotlinx.coroutines.flow.flow { while (true) { emit(Unit); kotlinx.coroutines.delay(600_000L) } }
+
+    /**
+     * Parked bills still unpaid after "parkedAlertDays" days (0 = no alert), oldest first: shown in red on Home and
+     * in the day close, so someone calls the customer.
+     */
+    val overdueParked: StateFlow<List<SaleWithItems>> = combine(parkedBills, settings, tenMinutes) { bills, s, _ ->
+        if (s.parkedAlertDays <= 0) emptyList()
+        else {
+            val before = System.currentTimeMillis() - s.parkedAlertDays * 86_400_000L
+            bills.filter { (it.sale.openedAt ?: it.sale.createdAt) < before }.sortedBy { it.sale.openedAt ?: it.sale.createdAt }
+        }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
     /** Cash that should be in the drawer since the last shift close. */
     @OptIn(ExperimentalCoroutinesApi::class)
     val cashState: StateFlow<CashState> = cashDao.lastClose().flatMapLatest { since ->
@@ -1856,6 +1871,8 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
                 number = "O-$millis", createdAt = millis, openedAt = millis, total = lines.total, received = lines.total,
                 payment = "", cashier = settings.value.cashier, status = SaleStatus.OPEN.name,
                 orderNumber = flos.settings.nextOrderNumber(), note = ticket,
+                // The WEB number is the QR symbol on the ticket: kept on the order, so editing the note cannot lose it.
+                variableSymbol = cz.flos.core.WebOrders.variableSymbol(note),
             ).let { it.copy(id = salesDao.insert(it, itemsOf(lines))) }
             // The confirmation goes from the shop's own WhatsApp; the cashier only presses Send.
             val phone = o.customer?.phone.orEmpty()
@@ -2053,13 +2070,36 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
     /** Cancels an unpaid order. It stays in history as cancelled; nothing is sent to EET. */
     fun cancelOrder(sw: SaleWithItems, reason: String) = viewModelScope.launch {
         if (!allow(cz.flos.core.Permission.CANCEL_ORDER)) return@launch
+        voidOrder(sw, reason)
+        _messages.tryEmit(if (sw.sale.isParked) tr("Účet %s zrušen", sw.sale.parkedLabel.orEmpty()) else tr("Objednávka č. %d zrušena", sw.sale.orderNumber ?: 0))
+    }
+
+    /** "Zrušit vše" on a parking: cancels every bill shown; each stays struck out in T-Park and in the history. */
+    fun cancelOrders(bills: List<SaleWithItems>, reason: String) = viewModelScope.launch {
+        if (!allow(cz.flos.core.Permission.CANCEL_ORDER)) return@launch
+        val open = bills.filter { it.sale.isOpen }
+        open.forEach { voidOrder(it, reason) }
+        _messages.tryEmit(tr("Zrušeno účtů: %d", open.size))
+    }
+
+    /**
+     * "Smazat": erases parked bills that were never paid (waiting or cancelled) as if they had never been made. They have
+     * no receipt and nothing went to EET. Anyone at the till may do it and nothing is recorded (the owner's decision).
+     */
+    fun deleteParked(bills: List<SaleWithItems>) = viewModelScope.launch {
+        val gone = bills.filter { it.sale.isParked && it.sale.status != SaleStatus.PAID.name }
+        gone.forEach { salesDao.eraseUnpaid(it.sale.id) }
+        if (gone.any { it.sale.id == _editingOrder.value?.id }) clearCart()
+        _messages.tryEmit(if (gone.size == 1) tr("Účet %s smazán", gone[0].sale.parkedLabel.orEmpty()) else tr("Smazáno účtů: %d", gone.size))
+    }
+
+    private suspend fun voidOrder(sw: SaleWithItems, reason: String) {
         audit(if (sw.sale.isParked) tr("Zrušen zaparkovaný účet %s (%s)", sw.sale.parkedLabel.orEmpty(), Money.format(sw.sale.total))
             else tr("Zrušena objednávka č. %d (%s)", sw.sale.orderNumber ?: 0, Money.format(sw.sale.total)), reason)
         val note = listOf(sw.sale.note, reason.trim().takeIf { it.isNotEmpty() }?.let { tr("Zrušeno: %s", it) })
             .filterNot { it.isNullOrBlank() }.joinToString(" · ")
         salesDao.update(sw.sale.copy(status = SaleStatus.VOID.name, note = note, createdAt = System.currentTimeMillis()))
         if (_editingOrder.value?.id == sw.sale.id) clearCart()
-        _messages.tryEmit(if (sw.sale.isParked) tr("Účet %s zrušen", sw.sale.parkedLabel.orEmpty()) else tr("Objednávka č. %d zrušena", sw.sale.orderNumber ?: 0))
     }
 
     /** Sends one record now; on failure the background worker takes over. */
@@ -2333,8 +2373,15 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
                 val at = sw.sale.openedAt ?: sw.sale.createdAt
                 sw.sale.parkingKind == kind && at >= from && (to == null || at < to)
             }
-            cz.flos.core.ParkedLine(kind.title, own.size, own.sumOf { s -> s.sale.total })
+            // Parkoviště QR counts in the totals (its money comes to the bank); Parkoviště Hotově is only shown.
+            cz.flos.core.ParkedLine(kind.title, own.size, own.sumOf { s -> s.sale.total }, counted = kind == cz.flos.core.ParkedBills.Kind.QR)
         }
+
+    /** Parked bills still unpaid, parked in [from, to). */
+    private fun parkedIn(from: Long, to: Long?) = parkedBills.value.filter { sw ->
+        val at = sw.sale.openedAt ?: sw.sale.createdAt
+        at >= from && (to == null || at < to)
+    }
 
     // ---- EET ----
     fun retryEetNow() = viewModelScope.launch {
@@ -2364,29 +2411,82 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
     }
 
     // ---- Reports ----
+    /**
+     * The day close. Each bill belongs to the day it was opened (a parked bill or an order paid on a later day stays on
+     * its own day), so the QR part of a day matches what the bank got for that day. Money that came today for bills of
+     * earlier days is shown on its own line, not counted. Unpaid Parkoviště QR bills of the day are counted in
+     * "Celkem za den", Parkoviště Hotově only shown.
+     */
     suspend fun dailyReport(date: LocalDate): DailyReport {
         val zone = ZoneId.systemDefault()
         val from = date.atStartOfDay(zone).toInstant().toEpochMilli()
         val to = date.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
-        val day = salesDao.between(from, to)
+        val touching = salesDao.touching(from, to)
+        fun dayOf(s: SaleEntity) = s.openedAt ?: s.createdAt
+        val day = touching.filter { dayOf(it.sale) in from until to }
+        // Opened on an earlier day, paid today (any payment), or its bank money came today.
+        val confirmedToday = bankDao.confirmedBetween(from, to).filter { dayOf(it) < from }
+        val older = (touching.map { it.sale }.filter { dayOf(it) < from && it.createdAt in from until to && !it.cancelled } + confirmedToday)
+            .distinctBy { it.id }
         val transfers = day.map { it.sale }.filter { it.transferStatus != null && !it.cancelled }
         val waitingAll = bankDao.waitingSales()
         val dueBefore = System.currentTimeMillis() - settings.value.transferDueDays * 86_400_000L
-        val late = bankDao.confirmedBetween(from, to).filter { it.createdAt < from }
         val summary = cz.flos.core.TransferSummary(
             confirmedCount = transfers.count { it.transferStatus == TransferStatus.CONFIRMED },
             confirmed = transfers.filter { it.transferStatus == TransferStatus.CONFIRMED }.sumOf { it.received },
             waitingCount = transfers.count { it.awaitsTransfer },
             waiting = transfers.sumOf { it.transferMissing },
-            lateCount = late.size,
-            late = late.sumOf { it.received },
+            lateCount = confirmedToday.size,
+            late = confirmedToday.sumOf { it.received },
             openCount = waitingAll.size,
             open = waitingAll.sumOf { it.transferMissing },
             overdueCount = waitingAll.count { it.createdAt < dueBefore },
             overdue = waitingAll.filter { it.createdAt < dueBefore }.sumOf { it.transferMissing },
         )
-        return DailyReport.of(date, day.map { it.toSummary() }).copy(transfers = summary.takeIf { it.isNotEmpty }, parked = parkedWaiting(from, to))
+        val sold = itemReport(day)
+        return DailyReport.of(date, day.map { it.toSummary() }).copy(
+            transfers = summary.takeIf { it.isNotEmpty }, parked = parkedWaiting(from, to),
+            items = sold.items, byCategory = sold.byCategory, parkedItems = itemReport(parkedIn(from, to)).items,
+            olderPaidCount = older.size, olderPaid = older.sumOf { it.received },
+            shifts = shiftSpans().filter { it.from < to && (it.to ?: Long.MAX_VALUE) >= from }.sortedBy { it.from }.map { sp ->
+                fun t(ms: Long) = LocalDateTime.ofInstant(Instant.ofEpochMilli(ms), zone)
+                cz.flos.core.DayShift(t(sp.from), sp.to?.let(::t), sp.counted, sp.expected)
+            },
+        )
     }
+
+    /** Items and categories of [sales] (pieces, cancelled pieces, amounts), as in the shift report. */
+    private suspend fun itemReport(sales: List<SaleWithItems>): cz.flos.core.ShiftReport {
+        val all = catalog.allProducts().associateBy { it.id }
+        val cats = categories.value.associateBy { it.id }
+        val rows = sales.map { sw ->
+            val cart = sw.toCart()
+            cz.flos.core.ShiftSale(
+                total = sw.sale.received - sw.sale.tip, payment = sw.sale.paymentMethod ?: PaymentMethod.CASH,
+                cancelled = sw.sale.cancelled,
+                items = cart.items.map { i ->
+                    cz.flos.core.ShiftItem(i.name, i.quantity, i.gross - i.discount, i.vatRate, all[i.productId]?.categoryId?.let { cats[it]?.name }.orEmpty())
+                },
+            )
+        }
+        val now = LocalDateTime.now()
+        return cz.flos.core.ShiftReport.of(now, now, rows)
+    }
+
+    /** Opens the e-mail app with a report as plain text, ready to send. */
+    fun emailReport(subject: String, blocks: List<ReceiptBlock>) {
+        val text = cz.flos.core.ReceiptLayout.toPlainText(blocks, 48)
+        fun enc(v: String) = java.net.URLEncoder.encode(v, "UTF-8").replace("+", "%20")
+        if (!platform.openUrl("mailto:?subject=" + enc(subject) + "&body=" + enc(text))) _messages.tryEmit(tr("E-mail se nepodařilo otevřít"))
+    }
+
+    fun emailReport(report: DailyReport) {
+        val s = settings.value
+        emailReport("Denní uzávěrka ${report.date.dayOfMonth}.${report.date.monthValue}.${report.date.year}", report.layout(s.business, 48))
+    }
+
+    fun emailShiftReport(r: cz.flos.core.ShiftReport) =
+        emailReport("Přehled prodeje " + r.from.toLocalDate(), r.layout(settings.value.business, 48))
 
     fun printReport(report: DailyReport) {
         val s = settings.value
@@ -2519,7 +2619,8 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
         val float = moves.firstOrNull { it.cashKind == CashKind.FLOAT }
         val close = moves.lastOrNull { it.cashKind == CashKind.CLOSE }
         val cash = cz.flos.core.ShiftCash(time(float?.at ?: span.from), float?.amount, close?.let { time(it.at) }, close?.amount, close?.expected)
-        cz.flos.core.ShiftReport.of(time(span.from), span.to?.let { time(it) }, rows, cashMoves, cash).copy(parked = parkedWaiting(span.from, span.to))
+        cz.flos.core.ShiftReport.of(time(span.from), span.to?.let { time(it) }, rows, cashMoves, cash)
+            .copy(parked = parkedWaiting(span.from, span.to), parkedItems = itemReport(parkedIn(span.from, span.to)).items)
     }
 
     fun printShiftReport(r: cz.flos.core.ShiftReport) {
@@ -2565,6 +2666,8 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
         val s = settings.value
         val state = cashState.value
         val now = System.currentTimeMillis()
+        // The shift that ends now, from its start (or the last close) to now.
+        val shiftSummary = shiftReport(ShiftSpan(shiftSpans().firstOrNull { it.to == null }?.from ?: state.since, now))
         cashDao.insert(CashMovementEntity(at = now, kind = CashKind.CLOSE.name, amount = counted, cashier = s.cashier, expected = state.expected))
         if (leaveFloat > 0) {
             cashDao.insert(CashMovementEntity(at = now + 1, kind = CashKind.FLOAT.name, amount = leaveFloat, cashier = s.cashier))
@@ -2590,8 +2693,15 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
             add(row("Spočítáno", counted))
             add(row("Rozdíl", counted - state.expected))
             if (leaveFloat > 0) add(row("Ponecháno na další směnu", leaveFloat))
-            // Every parked bill still unpaid, for checking; not in the cash above.
-            addAll(cz.flos.core.parkedBlocks(parkedWaiting(0, null).filter { it.count > 0 }, layout))
+            // What the shift sold: payment methods (QR too), both parkings, items with their pieces, categories.
+            addAll(shiftSummary.closeBlocks(layout))
+            // Bills parked before this shift and still unpaid, as the close showed them before (for checking only).
+            val allParked = parkedWaiting(0, null)
+            if (allParked.sumOf { it.count } != shiftSummary.parked.sumOf { it.count }) {
+                add(ReceiptBlock.Separator)
+                add(ReceiptBlock.Line("Na parkovištích celkem (všechny dny)", bold = true))
+                allParked.forEach { add(ReceiptBlock.Line(layout.twoCol("${it.title} (${it.count})", Money.format(it.total)))) }
+            }
             add(ReceiptBlock.Feed(3))
         }
         askToPrint(tr("Uzávěrka směny"), onSkip = { _messages.tryEmit(tr("Směna uzavřena")) }) { printBlocks(blocks, tr("Směna uzavřena")) }

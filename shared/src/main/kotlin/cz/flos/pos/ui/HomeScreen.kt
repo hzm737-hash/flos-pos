@@ -131,6 +131,7 @@ fun HomeScreen(vm: PosViewModel, open: (Screen) -> Unit) {
                     }
 
                     EetProblemBanner(vm) { open(Screen.SETTINGS) }
+                    OverdueParkedBanner(vm) { open(Screen.T_PARK) }
 
                     // Three ways to start selling.
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {

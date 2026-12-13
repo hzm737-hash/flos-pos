@@ -46,7 +46,27 @@ class DailyReportCsvTest {
         val csv = r.csv()
         assertTrue(csv.startsWith("Denní uzávěrka;8.12.2026\r\n"))
         assertTrue(csv, csv.contains("TRŽBA CELKEM;450,00\r\n"))
-        assertTrue(csv, csv.contains("Parkoviště QR;2;640,00\r\n"))
-        assertTrue(csv, csv.contains("Parkoviště Hotově;0;0,00\r\n"))
+        assertTrue(csv, csv.contains("Parkoviště QR;2;640,00;ne\r\n"))
+        assertTrue(csv, csv.contains("Parkoviště Hotově;0;0,00;ne\r\n"))
+    }
+}
+
+class DayCloseTotalsTest {
+    @Test fun parkedQrCountsInTheDayParkedCashOnlyShown() {
+        val r = DailyReport(
+            date = java.time.LocalDate.of(2026, 12, 13), receiptCount = 2, cancelledCount = 0, total = 50_000,
+            byPayment = mapOf(PaymentMethod.CASH to 50_000L), byVat = emptyList(),
+            parked = listOf(ParkedLine("Parkoviště QR", 1, 30_000, counted = true), ParkedLine("Parkoviště Hotově", 2, 40_000)),
+            items = listOf(ShiftReport.ItemRow("Margherita", 3.0, 0.0, VatRate.REDUCED, 50_000)),
+            olderPaidCount = 1, olderPaid = 25_000,
+        )
+        assertEquals(80_000L, r.dayTotal)
+        val text = ReceiptLayout.toPlainText(r.layout(BusinessInfo(name = "Test"), 40), 40)
+        assertTrue(text, text.contains("CELKEM ZA DEN"))
+        assertTrue(text, text.contains("3 ks"))
+        assertTrue(text, text.contains("Doplaceno dnes za starší účty"))
+        val csv = r.csv()
+        assertTrue(csv, csv.contains("CELKEM ZA DEN;800,00\r\n"))
+        assertTrue(csv, csv.contains("Parkoviště QR;1;300,00;ano\r\n"))
     }
 }

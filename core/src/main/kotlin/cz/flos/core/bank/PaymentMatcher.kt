@@ -36,6 +36,8 @@ sealed interface MatchResult {
  *
  * 1. The variable symbol decides. It is taken from the payment's VS field or, for payments from
  *    abroad where there is no such field, from the message ("/VS/2026000012" or "VS 2026000012").
+ *    A symbol that belongs to a known bill which no longer waits (closed by hand before the money came,
+ *    already paid) is never given to another receipt by its amount: see [known].
  * 2. Without a usable symbol, a payment of exactly the receipt total is accepted. When several
  *    waiting receipts have that total, the oldest one made before the payment gets it (the next
  *    payment of the same amount then goes to the next one), so nobody has to pair it by hand.
@@ -50,13 +52,18 @@ object PaymentMatcher {
     fun variableSymbolOf(p: IncomingPayment): String? =
         normalizeVs(p.variableSymbol) ?: p.message?.let { m -> vsInText.find(m)?.groupValues?.get(1) }?.let(::normalizeVs)
 
-    fun match(payment: IncomingPayment, waiting: List<ExpectedPayment>): MatchResult {
+    /**
+     * [known] tells whether a symbol belongs to some bill of the till (also one not waiting any more). Such a
+     * payment goes only to a waiting receipt with that symbol, never to another one with the same total.
+     */
+    fun match(payment: IncomingPayment, waiting: List<ExpectedPayment>, known: (String) -> Boolean = { false }): MatchResult {
         if (payment.amount <= 0) return MatchResult.NoMatch
         val vs = variableSymbolOf(payment)
         // Several waiting receipts can carry the same symbol (receipts made before each bill had its own);
         // the one that still waits for exactly this amount gets it, otherwise the first one.
         val sameVs = vs?.let { v -> waiting.filter { normalizeVs(it.variableSymbol) == v } }.orEmpty()
         val byVs = sameVs.firstOrNull { valueIn(payment, it) == it.total - it.alreadyPaid } ?: sameVs.firstOrNull()
+        if (byVs == null && vs != null && known(vs)) return MatchResult.NoMatch
         val target = byVs ?: byAmount(payment, waiting) ?: return MatchResult.NoMatch
         val value = valueIn(payment, target) ?: return MatchResult.NoMatch
         return settle(target, value)
