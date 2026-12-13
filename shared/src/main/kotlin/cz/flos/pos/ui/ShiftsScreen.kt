@@ -8,6 +8,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.FilterList
+import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DateRangePicker
@@ -207,6 +208,7 @@ private fun ShiftReportView(vm: PosViewModel, span: PosViewModel.ShiftSpan, onBa
                             save(name, byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()) + r.csv().toByteArray(Charsets.UTF_8))
                         }) { Icon(Icons.Rounded.FileDownload, tr("Export do Excelu")) }
                         IconButton(onClick = { vm.printShiftReport(r) }) { Icon(Icons.Rounded.Print, tr("Tisk")) }
+                        IconButton(onClick = { vm.emailShiftReport(r) }) { Icon(Icons.Rounded.Email, tr("Poslat e-mailem")) }
                     }
                 }
                 val r = report ?: run { Text(tr("Načítám…")); return@Column }
@@ -264,10 +266,10 @@ private fun ShiftReportView(vm: PosViewModel, span: PosViewModel.ShiftSpan, onBa
                 // 7. Payment methods.
                 ReportCard(tr("Podle způsobu platby")) { r.byPayment.forEach { RowLine(tr(it.label), Qty.format(it.count), Money.format(it.total)) } }
                 // Right under the payment methods: both parkings, always shown. Unpaid bills, for checking only, not in the takings.
-                ReportCard(tr("Zaparkováno – nezapočteno")) {
-                    r.parked.forEach { p -> RowLine(tr(p.title), p.count.toString(), Money.format(p.total)) }
-                    Text(tr("Účty bez účtenky, čekají na platbu. Do tržby se započtou až po zaplacení."), style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                ReportCard(tr("Parkoviště – čeká na platbu")) {
+                    r.parked.forEach { p -> RowLine(tr(p.title) + " · " + (if (p.counted) tr("započteno") else tr("nezapočteno")), p.count.toString(), Money.format(p.total)) }
+                    Text(tr("Parkoviště QR se počítá do celkem (peníze přijdou na banku), Parkoviště Hotově jen pro kontrolu. Účtenka vznikne až po zaplacení."),
+                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
 
                 // 8. Best-selling items.
@@ -297,6 +299,11 @@ private fun ShiftReportView(vm: PosViewModel, span: PosViewModel.ShiftSpan, onBa
                     }
                 }
 
+                // 8b. What still waits on the parkings: each item with its pieces.
+                if (r.parkedItems.isNotEmpty()) ReportCard(tr("Položky na parkovišti (čeká)")) {
+                    r.parkedItems.forEach { i -> RowLine(i.name, Qty.format(i.qty), Money.format(i.total)) }
+                }
+
                 // 9. Categories.
                 ReportCard(tr("Podle kategorií")) { r.byCategory.forEach { RowLine(tr(it.label), Qty.format(it.count), Money.format(it.total)) } }
 
@@ -318,6 +325,12 @@ private fun ShiftReportView(vm: PosViewModel, span: PosViewModel.ShiftSpan, onBa
                     Row(Modifier.fillMaxWidth().padding(16.dp)) {
                         Text(tr("Celkem"), color = Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                         Text(Money.format(r.total), color = Color.White, fontWeight = FontWeight.Bold)
+                    }
+                }
+                if (r.grandTotal != r.total) Surface(shape = RoundedCornerShape(18.dp), color = FlosColors.GoldDeep) {
+                    Row(Modifier.fillMaxWidth().padding(16.dp)) {
+                        Text(tr("Celkem vč. Parkoviště QR"), color = Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                        Text(Money.format(r.grandTotal), color = Color.White, fontWeight = FontWeight.Bold)
                     }
                 }
             }

@@ -13,6 +13,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -21,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.LocalParking
 import androidx.compose.material.icons.rounded.Search
@@ -80,6 +84,8 @@ fun ParkedScreen(vm: PosViewModel, kind: ParkedBills.Kind?, onEdit: () -> Unit) 
     var search by rememberSaveable { mutableStateOf("") }
     var paying by remember { mutableStateOf<SaleWithItems?>(null) }
     var cancelling by remember { mutableStateOf<SaleWithItems?>(null) }
+    var cancellingAll by remember { mutableStateOf<List<SaleWithItems>?>(null) }
+    var deleting by remember { mutableStateOf<List<SaleWithItems>?>(null) }
     val fmt = remember { SimpleDateFormat("d.M. HH:mm", Locale.forLanguageTag("cs-CZ")) }
     val wanted = ParkedBills.parse(search)
     val shown = if (wanted == null) bills else bills.filter { it.sale.parkedNumber == wanted }
@@ -103,6 +109,14 @@ fun ParkedScreen(vm: PosViewModel, kind: ParkedBills.Kind?, onEdit: () -> Unit) 
             ParkTotal(tr("T-Park celkem"), bills.size, bills.sumOf { it.sale.total }, FlosColors.Plum, Modifier.weight(1f).widthIn(min = 150.dp))
             ParkTotal(tr("Zrušeno dnes"), cancelled.size, cancelled.sumOf { it.sale.total }, FlosColors.Tomato, Modifier.weight(1f).widthIn(min = 150.dp))
         }
+        // T-Park: after how many days an unpaid bill turns red on Home (0 = never).
+        if (kind == null) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            NumberField(tr("Upozornit po (dnech, 0 = nikdy)"), settings.parkedAlertDays, 0..60, Modifier.widthIn(max = 260.dp)) { d ->
+                vm.updateSettings { it.copy(parkedAlertDays = d) }
+            }
+        }
+        // Parkoviště Hotově: what is on its bills, each item with its pieces, like "Podle kategorií" in the statistics.
+        if (kind == ParkedBills.Kind.CASH && bills.isNotEmpty()) ParkedItemsBox(bills)
         if (bills.isNotEmpty()) OutlinedTextField(
             value = search, onValueChange = { search = it }, singleLine = true,
             leadingIcon = { Icon(Icons.Rounded.Search, null) },
@@ -142,11 +156,7 @@ fun ParkedScreen(vm: PosViewModel, kind: ParkedBills.Kind?, onEdit: () -> Unit) 
                             s.variableSymbol?.let { "VS: $it" })
                         if (details.isNotEmpty()) Text(details.joinToString(" · "), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.tertiary)
                         if (s.note.isNotBlank()) Text(s.note, maxLines = 4, overflow = TextOverflow.Ellipsis)
-                        Text(
-                            sw.items.joinToString(", ") { "${cz.flos.core.Qty.format(it.quantity)}× ${it.name}" },
-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 3, overflow = TextOverflow.Ellipsis,
-                        )
+                        BillLines(sw)
                         Text(Money.format(s.total), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.size(4.dp))
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -163,6 +173,10 @@ fun ParkedScreen(vm: PosViewModel, kind: ParkedBills.Kind?, onEdit: () -> Unit) 
                             TextButton(onClick = { vm.editOrder(sw); onEdit() }) { Icon(Icons.Rounded.Edit, null); Text(tr(" Upravit")) }
                             PrintTextButton(vm, orderPrintKey(s.id), tr(" Předúčet znovu")) { vm.reprintOrder(sw) }
                             TextButton(onClick = { cancelling = sw }) { Icon(Icons.Rounded.Block, null); Text(tr(" Zrušit účet")) }
+                            TextButton(onClick = { deleting = listOf(sw) }) {
+                                Icon(Icons.Rounded.DeleteForever, null, tint = MaterialTheme.colorScheme.error)
+                                Text(tr(" Smazat"), color = MaterialTheme.colorScheme.error)
+                            }
                         }
                     }
                 }
@@ -186,9 +200,26 @@ fun ParkedScreen(vm: PosViewModel, kind: ParkedBills.Kind?, onEdit: () -> Unit) 
                             }
                             Text(tr(s.parkingKind.title), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             if (s.note.isNotBlank()) Text(s.note, maxLines = 3, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                            BillLines(sw, struck = true)
                             Text(Money.format(s.total), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold,
                                 textDecoration = TextDecoration.LineThrough, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            TextButton(onClick = { deleting = listOf(sw) }) {
+                                Icon(Icons.Rounded.DeleteForever, null, tint = MaterialTheme.colorScheme.error)
+                                Text(tr(" Smazat"), color = MaterialTheme.colorScheme.error)
+                            }
                         }
+                    }
+                }
+            }
+            // At the end of the page: cancel or erase everything shown.
+            if (shown.isNotEmpty() || cancelled.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }, key = "all") {
+                FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (shown.isNotEmpty()) OutlinedButton(onClick = { cancellingAll = shown }, shape = RoundedCornerShape(14.dp)) {
+                        Icon(Icons.Rounded.Block, null); Text(tr(" Zrušit vše (%d)", shown.size))
+                    }
+                    Button(onClick = { deleting = shown + cancelled }, shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)) {
+                        Icon(Icons.Rounded.DeleteForever, null); Text(tr(" Smazat vše (%d)", shown.size + cancelled.size))
                     }
                 }
             }
@@ -200,6 +231,37 @@ fun ParkedScreen(vm: PosViewModel, kind: ParkedBills.Kind?, onEdit: () -> Unit) 
             listOrder = sw) { method, given ->
             vm.payOrder(sw, method, given); paying = null
         }
+    }
+    cancellingAll?.let { list ->
+        var reason by remember(list) { mutableStateOf("") }
+        val needReason = settings.on(cz.flos.pos.data.AdvFeature.STORNO_REASON)
+        AlertDialog(
+            onDismissRequest = { cancellingAll = null },
+            title = { Text(tr("Zrušit všech %d účtů?", list.size)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(tr("Účty zůstanou v T-Park a v historii přeškrtnuté. Nic se neodesílá do EET. Celkem %s.", Money.format(list.sumOf { it.sale.total })))
+                    OutlinedTextField(value = reason, onValueChange = { reason = it }, label = { Text(tr("Důvod (nezaplaceno, vráceno, …)")) }, singleLine = true)
+                }
+            },
+            confirmButton = {
+                Button(onClick = { vm.cancelOrders(list, reason); cancellingAll = null }, enabled = !needReason || reason.isNotBlank()) { Text(tr("Zrušit vše")) }
+            },
+            dismissButton = { TextButton(onClick = { cancellingAll = null }) { Text(tr("Zpět")) } },
+        )
+    }
+    deleting?.let { list ->
+        AlertDialog(
+            onDismissRequest = { deleting = null },
+            title = { Text(if (list.size == 1) tr("Smazat účet %s?", list[0].sale.parkedLabel.orEmpty()) else tr("Smazat všech %d účtů?", list.size)) },
+            text = { Text(tr("Účet zmizí úplně, jako by nikdy nebyl: nezůstane v T-Park ani v historii. Nebyl zaplacen, takže nemá účtenku ani nic v EET. Celkem %s.",
+                Money.format(list.sumOf { it.sale.total }))) },
+            confirmButton = {
+                Button(onClick = { vm.deleteParked(list); deleting = null },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)) { Text(tr("Smazat")) }
+            },
+            dismissButton = { TextButton(onClick = { deleting = null }) { Text(tr("Zpět")) } },
+        )
     }
     cancelling?.let { sw ->
         var reason by remember(sw) { mutableStateOf("") }
@@ -218,6 +280,57 @@ fun ParkedScreen(vm: PosViewModel, kind: ParkedBills.Kind?, onEdit: () -> Unit) 
             },
             dismissButton = { TextButton(onClick = { cancelling = null }) { Text(tr("Zpět")) } },
         )
+    }
+}
+
+/** Every line of a bill: pieces, name, the note or extras under it, and the line amount. */
+@Composable
+private fun BillLines(sw: SaleWithItems, struck: Boolean = false) {
+    val color = MaterialTheme.colorScheme.onSurfaceVariant
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        sw.toCart().items.forEach { i ->
+            val (name, note) = cz.flos.core.LineNote.split(i.name)
+            Row(verticalAlignment = Alignment.Top) {
+                Text(cz.flos.core.Qty.format(i.quantity) + "×", Modifier.widthIn(min = 34.dp), fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.bodyMedium)
+                Column(Modifier.weight(1f)) {
+                    Text(name, style = MaterialTheme.typography.bodyMedium, textDecoration = if (struck) TextDecoration.LineThrough else null)
+                    if (note.isNotBlank()) Text(note, style = MaterialTheme.typography.bodySmall, color = color)
+                    if (i.discountPercent > 0) Text(tr("sleva %d %%", i.discountPercent), style = MaterialTheme.typography.bodySmall, color = color)
+                }
+                Text(Money.format(i.gross - i.discount), style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+    }
+}
+
+/** Parkoviště Hotově: the items on its bills with their pieces and amounts. */
+@Composable
+private fun ParkedItemsBox(bills: List<SaleWithItems>) {
+    val rows = remember(bills) {
+        val sales = bills.map { sw ->
+            cz.flos.core.ShiftSale(sw.sale.total, PaymentMethod.CASH, items = sw.toCart().items.map {
+                cz.flos.core.ShiftItem(it.name, it.quantity, it.gross - it.discount, it.vatRate)
+            })
+        }
+        val now = java.time.LocalDateTime.now()
+        cz.flos.core.ShiftReport.of(now, now, sales).items
+    }
+    Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 8.dp), shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = FlosColors.Basil.copy(alpha = 0.10f))) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(tr("Položky na parkovišti"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = FlosColors.Basil)
+            // Many different items scroll inside the box, so the bills below stay in sight.
+            Column(Modifier.heightIn(max = 200.dp).verticalScroll(rememberScrollState())) { rows.forEach { r ->
+                Row {
+                    Text(r.name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(cz.flos.core.Qty.format(r.qty) + "×", Modifier.widthIn(min = 44.dp), fontWeight = FontWeight.Bold)
+                    Text(Money.format(r.total), Modifier.widthIn(min = 96.dp), textAlign = androidx.compose.ui.text.style.TextAlign.End)
+                }
+            } }
+            Text(tr("Kusů celkem: %s", cz.flos.core.Qty.format(cz.flos.core.Qty.norm(rows.sumOf { it.qty }))),
+                style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+        }
     }
 }
 

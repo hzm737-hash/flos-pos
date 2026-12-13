@@ -216,6 +216,8 @@ data class AppSettings(
     val orderAlarmVolume: Int = 100,
     /** Android: keep checking for orders and ring also with the screen off (a notification stays shown). */
     val orderBackground: Boolean = false,
+    /** Days after which an unpaid parked bill is shown as overdue on Home and in the day close (0 = off). */
+    val parkedAlertDays: Int = 3,
     /** Where the restaurant delivers, e.g. "Opava"; shown in the customer app, the address must mention it. */
     val webDeliveryArea: String = "",
     /** Smallest delivery order in Kč (items, without the fee) in the customer app; 0 = no minimum. */
@@ -455,6 +457,7 @@ class SettingsStore(private val prefs: KeyValueStore) {
             orderAlarmSound = str("orderAlarmSound", d.orderAlarmSound),
             orderAlarmVolume = int("orderAlarmVolume", d.orderAlarmVolume).coerceIn(10, 100),
             orderBackground = bool("orderBackground", d.orderBackground),
+            parkedAlertDays = int("parkedAlertDays", d.parkedAlertDays),
             webDeliveryArea = str("webDeliveryArea", d.webDeliveryArea),
             webMinOrder = int("webMinOrder", d.webMinOrder),
             webDeliveryFee = int("webDeliveryFee", d.webDeliveryFee),
@@ -666,6 +669,7 @@ class SettingsStore(private val prefs: KeyValueStore) {
                 "orderAlarmSound" to s.orderAlarmSound,
                 "orderAlarmVolume" to s.orderAlarmVolume.toString(),
                 "orderBackground" to s.orderBackground.toString(),
+                "parkedAlertDays" to s.parkedAlertDays.toString(),
                 "webDeliveryArea" to s.webDeliveryArea,
                 "webMinOrder" to s.webMinOrder.toString(),
                 "webDeliveryFee" to s.webDeliveryFee.toString(),

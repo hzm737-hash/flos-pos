@@ -51,9 +51,35 @@ data class ShiftReport(
     val byService: List<Row> = emptyList(),
     val cashMoves: List<ShiftCashMove> = emptyList(),
     val cash: ShiftCash? = null,
-    /** Parked bills still unpaid: listed for checking, not part of [total]. */
+    /** Parked bills still unpaid: Parkoviště QR is counted in [grandTotal], Parkoviště Hotově only shown. Not part of [total]. */
     val parked: List<ParkedLine> = emptyList(),
+    /** Items on the parked bills of the period still waiting for payment. */
+    val parkedItems: List<ItemRow> = emptyList(),
 ) {
+    /** The receipts plus the unpaid Parkoviště QR bills of the period. */
+    val grandTotal: Long get() = total + parked.countedTotal()
+
+    /**
+     * The short summary printed under the cash count when a shift is closed: payment methods (QR included),
+     * both parkings, the items sold with their pieces and the categories.
+     */
+    fun closeBlocks(l: ReceiptLayout): List<ReceiptBlock> = buildList {
+        add(ReceiptBlock.Separator)
+        add(ReceiptBlock.Line("Podle způsobu platby", bold = true))
+        byPayment.forEach { r -> add(ReceiptBlock.Line(l.twoCol(r.label + " (" + Qty.format(r.count) + ")", Money.format(r.total)))) }
+        add(ReceiptBlock.Line(l.twoCol("TRŽBA SMĚNY", Money.format(total)), bold = true))
+        parked.filter { it.counted && it.count > 0 }.forEach { add(ReceiptBlock.Line(l.twoCol("+ ${it.title} – čeká (${it.count})", Money.format(it.total)))) }
+        if (grandTotal != total) add(ReceiptBlock.Line(l.twoCol("CELKEM SMĚNY", Money.format(grandTotal)), bold = true))
+        addAll(parkedBlocks(parked, l))
+        addAll(itemBlocks("Prodané položky", items, l))
+        if (byCategory.isNotEmpty()) {
+            add(ReceiptBlock.Separator)
+            add(ReceiptBlock.Line("Podle kategorie", bold = true))
+            byCategory.forEach { add(ReceiptBlock.Line(l.twoCol("${it.label} (${Qty.format(it.count)} ks)", Money.format(it.total)))) }
+        }
+        addAll(itemBlocks("Položky na parkovišti (čeká)", parkedItems, l))
+    }
+
     data class Row(val label: String, val count: Double, val total: Long)
 
     val base: Long get() = vat.sumOf { it.base }
@@ -133,10 +159,15 @@ data class ShiftReport(
         line(); line("Pokladní pohyby", "Čas", "Částka", "Poznámka")
         cashMoves.forEach { line(it.kind, it.at.format(fmt), m(it.amount), it.note) }
         if (parked.isNotEmpty()) {
-            line(); line("Zaparkováno – nezapočteno", "Počet", "Celkem")
-            parked.forEach { line(it.title, it.count.toString(), m(it.total)) }
+            line(); line("Parkoviště – čeká na platbu", "Počet", "Celkem", "Započteno")
+            parked.forEach { line(it.title, it.count.toString(), m(it.total), if (it.counted) "ano" else "ne") }
+        }
+        if (parkedItems.isNotEmpty()) {
+            line(); line("Položky na parkovišti (čeká)", "Množství", "Celkem")
+            parkedItems.forEach { line(it.name, Qty.format(it.qty), m(it.total)) }
         }
         line(); line("CELKEM", m(total))
+        if (grandTotal != total) line("CELKEM vč. Parkoviště QR", m(grandTotal))
         return out.toString()
     }
 
@@ -181,8 +212,10 @@ data class ShiftReport(
                 add(ReceiptBlock.Line(l.twoCol("  " + Qty.format(i.qty) + " ks" + (if (i.storno > 0) ", storno " + Qty.format(i.storno) else "") + "  " + i.vat.label, Money.format(i.total, ""))))
             }
             addAll(section("Podle kategorie", byCategory))
+            addAll(itemBlocks("Položky na parkovišti (čeká)", parkedItems, l))
             add(ReceiptBlock.Separator)
             add(ReceiptBlock.Line(l.twoCol("CELKEM", Money.format(total)), bold = true))
+            if (grandTotal != total) add(ReceiptBlock.Line(l.twoCol("CELKEM vč. Parkoviště QR", Money.format(grandTotal)), bold = true))
             add(ReceiptBlock.Feed(3))
         }
     }

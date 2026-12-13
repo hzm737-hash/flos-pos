@@ -186,9 +186,17 @@ class BankSync(
      * on its pre-bill, paid in full.
      */
     private suspend fun openOrderPaidBy(p: IncomingPayment, vs: String) = sales.openOrderList().firstOrNull { o ->
-        val symbol = if (o.sale.isParked) o.sale.variableSymbol else cz.flos.core.WebOrders.variableSymbol(o.sale.note)
-        symbol?.let(PaymentMatcher::normalizeVs) == vs && p.currency.equals("CZK", true) && p.amount >= o.sale.total
+        val symbols = if (o.sale.isParked) listOf(o.sale.variableSymbol)
+        else listOf(o.sale.variableSymbol, cz.flos.core.WebOrders.variableSymbol(o.sale.note))
+        symbols.any { it?.let(PaymentMatcher::normalizeVs) == vs } && p.currency.equals("CZK", true) && p.amount >= o.sale.total
     }
+
+    /**
+     * The bill this symbol belongs to, also when it no longer waits for money: a receipt or bill with this QR symbol,
+     * or a web order of the last 30 days with this WEB number. Its payment is never given to another receipt.
+     */
+    private suspend fun ownerOf(vs: String): SaleEntity? =
+        sales.bySymbol(vs) ?: sales.webOrder(vs, System.currentTimeMillis() - 30 * 86_400_000L)
 
     private suspend fun process(incoming: List<IncomingPayment>): BankCheck {
         val again = rematchLocked()
@@ -212,8 +220,13 @@ class BankSync(
                 continue
             }
             val waiting = bank.waitingSales()
-            when (val r = PaymentMatcher.match(p, waiting.map { it.expected() })) {
-                MatchResult.NoMatch -> unmatched++
+            val owner = vs?.let { ownerOf(it) }
+            when (val r = PaymentMatcher.match(p, waiting.map { it.expected() }) { owner != null }) {
+                // Money for a known bill that no longer waits (closed by hand, already paid): kept with that bill,
+                // so it shows which bill it was, and never confirms another receipt with the same amount.
+                MatchResult.NoMatch -> if (owner != null && waiting.none { PaymentMatcher.normalizeVs(it.variableSymbol) == vs })
+                    bank.update(p.toEntity().copy(id = id, saleId = owner.id, status = BankPaymentStatus.MATCHED.name))
+                else unmatched++
                 else -> {
                     val sale = waiting.first { it.id == r.saleId }
                     val (updated, tipAdded) = apply(sale, r)

@@ -63,6 +63,15 @@ class BankTest {
         assertEquals(MatchResult.Underpaid(1, 50000, 41000), PaymentMatcher.match(IncomingPayment("c", 50000, "2026000130"), waiting))
     }
 
+    @Test fun symbolOfABillClosedByHandIsNotGivenToAnotherReceiptByAmount() {
+        // WEB 57 was closed by hand before its money came; another receipt waits for the same 335 Kč.
+        val waiting = listOf(ExpectedPayment(9, "2026800044", 33500))
+        val known = setOf("57")
+        assertEquals(MatchResult.NoMatch, PaymentMatcher.match(IncomingPayment("w", 33500, "57"), waiting) { it in known })
+        // An unknown symbol (customer typed something else) still falls back to the amount, as before.
+        assertEquals(MatchResult.Paid(9, 33500, 0), PaymentMatcher.match(IncomingPayment("u", 33500, "12345"), waiting) { it in known })
+    }
+
     @Test fun underpaidThenToppedUp() {
         val first = PaymentMatcher.match(IncomingPayment("a", 20000, "5"), listOf(ExpectedPayment(7, "5", 25000)))
         assertEquals(MatchResult.Underpaid(7, 20000, 5000), first)

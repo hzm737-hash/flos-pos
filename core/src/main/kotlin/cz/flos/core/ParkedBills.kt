@@ -46,12 +46,21 @@ object ParkedBills {
     fun parse(text: String): Int? = text.filter(Char::isDigit).takeIf { it.isNotEmpty() && it.length <= 6 }?.toInt()
 }
 
-/** One parking on a closing report: bills parked in the period and still unpaid. Shown, not part of the takings. */
-data class ParkedLine(val title: String, val count: Int, val total: Long)
+/**
+ * One parking on a closing report: bills parked in the period and still unpaid. [counted] = part of the day's
+ * total (Parkoviště QR: the money comes to the bank), otherwise only shown (Parkoviště Hotově).
+ */
+data class ParkedLine(val title: String, val count: Int, val total: Long, val counted: Boolean = false)
 
-/** Report lines for parked bills, under a heading that says they are not counted. Nothing when there are none. */
+/** Unpaid parked bills that are counted in the totals (Parkoviště QR). */
+fun List<ParkedLine>.countedTotal(): Long = filter { it.counted }.sumOf { it.total }
+
+/** Report lines for parked bills: each parking says whether it is counted in the total. Nothing when there are none. */
 fun parkedBlocks(parked: List<ParkedLine>, l: ReceiptLayout): List<ReceiptBlock> = if (parked.isEmpty()) emptyList() else buildList {
     add(ReceiptBlock.Separator)
-    add(ReceiptBlock.Line("Zaparkováno – nezapočteno", bold = true))
-    parked.forEach { add(ReceiptBlock.Line(l.twoCol("${it.title} (${it.count})", Money.format(it.total)))) }
+    add(ReceiptBlock.Line("Parkoviště – čeká na platbu", bold = true))
+    parked.forEach {
+        add(ReceiptBlock.Line(l.twoCol("${it.title} (${it.count})", Money.format(it.total))))
+        add(ReceiptBlock.Line(if (it.counted) "  započteno do celkem" else "  nezapočteno"))
+    }
 }

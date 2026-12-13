@@ -151,7 +151,7 @@ sealed interface ReceiptBlock {
 }
 
 /** Lays out a receipt as printer-independent blocks for a paper width in characters (32 for 58 mm, 48 for 80 mm). */
-class ReceiptLayout(private val width: Int) {
+class ReceiptLayout(val width: Int) {
 
     private val dateFmt = DateTimeFormatter.ofPattern("d.M.yyyy HH:mm")
     private val dayFmt = DateTimeFormatter.ofPattern("d.M.yyyy")

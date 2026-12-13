@@ -36,6 +36,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Payments
@@ -78,10 +79,11 @@ fun ReportScreen(vm: PosViewModel) {
         val platform = cz.flos.pos.LocalPlatform.current
         val save = platform.rememberFileSaver("text/csv") { ok -> vm.notify(if (ok) tr("Soubor uložen") else tr("Soubor nebyl uložen")) }
         report?.let { r ->
-            ReportBody(r, settings.vatPayer, onPrint = { vm.printReport(r) }, onExport = {
+            val overdue by vm.overdueParked.collectAsState()
+            ReportBody(r, settings.vatPayer, overdue, settings.parkedAlertDays, onPrint = { vm.printReport(r) }, onExport = {
                 // BOM first, so Excel opens the Czech letters right.
                 save("uzaverka-" + r.date + ".csv", byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()) + r.csv(settings.vatPayer).toByteArray(Charsets.UTF_8))
-            })
+            }, onEmail = { vm.emailReport(r) })
         }
     }
 }
@@ -156,13 +158,18 @@ private fun CashDialog(kind: CashKind, cash: CashState, parked: List<cz.flos.cor
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ReportBody(r: DailyReport, vatPayer: Boolean, onPrint: () -> Unit, onExport: () -> Unit) {
+private fun ReportBody(r: DailyReport, vatPayer: Boolean, overdue: List<cz.flos.pos.data.SaleWithItems>, alertDays: Int, onPrint: () -> Unit, onExport: () -> Unit, onEmail: () -> Unit) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Card(Modifier.widthIn(max = 520.dp).fillMaxWidth().padding(top = 12.dp)) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 ReportRow(tr("Tržba celkem"), Money.format(r.total), bold = true)
+                // Unpaid Parkoviště QR bills of the day count in the day's total: their money comes to the bank.
+                r.parked.filter { it.counted && it.count > 0 }.forEach { p -> ReportRow("+ " + tr(p.title) + " – " + tr("čeká (%d)", p.count), Money.format(p.total)) }
+                if (r.dayTotal != r.total) ReportRow(tr("Celkem za den"), Money.format(r.dayTotal), bold = true)
                 ReportRow(tr("Počet účtenek"), r.receiptCount.toString())
                 if (r.cancelledCount > 0) ReportRow(tr("Stornováno"), r.cancelledCount.toString())
+                Text(tr("Každý účet patří ke dni, kdy byl otevřen, i když se zaplatil později."),
+                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 HorizontalDivider()
                 PaymentMethod.entries.forEach { ReportRow(tr(it.label), Money.format(r.byPayment[it] ?: 0)) }
                 if (r.tips != 0L) {
@@ -172,18 +179,41 @@ private fun ReportBody(r: DailyReport, vatPayer: Boolean, onPrint: () -> Unit, o
                 }
                 r.transfers?.let { t ->
                     HorizontalDivider()
-                    Text(tr("Převody a QR platby"), fontWeight = FontWeight.Bold)
-                    ReportRow(tr("Přišlo (%d)", t.confirmedCount), Money.format(t.confirmed))
-                    ReportRow(tr("Čeká na platbu (%d)", t.waitingCount), Money.format(t.waiting))
-                    if (t.lateCount > 0) ReportRow(tr("Doplaceno za dřívější dny (%d)", t.lateCount), Money.format(t.late))
+                    Text(tr("QR platby a převody dne"), fontWeight = FontWeight.Bold)
+                    ReportRow(tr("Banka potvrdila (%d)", t.confirmedCount), Money.format(t.confirmed))
+                    ReportRow(tr("Čeká na banku (%d)", t.waitingCount), Money.format(t.waiting))
                     if (t.openCount > 0) ReportRow(tr("Neuhrazeno celkem (%d)", t.openCount), Money.format(t.open))
                     if (t.overdueCount > 0) Text(tr("Po splatnosti: %d účtenek za %s. Ověřte je v internetovém bankovnictví; když peníze nepřijdou, kontaktujte zákazníka nebo účtenku stornujte.",
                         t.overdueCount, Money.format(t.overdue)), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                 }
+                // Both parkings: QR counted above, cash only shown.
                 if (r.parked.isNotEmpty()) {
                     HorizontalDivider()
-                    Text(tr("Zaparkováno – nezapočteno"), fontWeight = FontWeight.Bold)
-                    r.parked.forEach { p -> ReportRow("${tr(p.title)} (${p.count})", Money.format(p.total)) }
+                    Text(tr("Parkoviště – čeká na platbu"), fontWeight = FontWeight.Bold)
+                    r.parked.forEach { p ->
+                        ReportRow("${tr(p.title)} (${p.count})" + " · " + (if (p.counted) tr("započteno") else tr("nezapočteno")), Money.format(p.total))
+                    }
+                }
+                if (overdue.isNotEmpty()) Text(tr("%d zaparkovaných účtů čeká déle než %d dní (%s). Zavolejte zákazníkům.", overdue.size, alertDays,
+                    Money.format(overdue.sumOf { it.sale.total })), color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.bodySmall)
+                // Money that came today for bills of earlier days: not counted, they belong to their own day.
+                if (r.olderPaidCount > 0 || (r.transfers?.lateCount ?: 0) > 0) {
+                    HorizontalDivider()
+                    Text(tr("Doplaceno dnes za starší účty"), fontWeight = FontWeight.Bold)
+                    ReportRow(tr("Zaplaceno dnes (%d)", r.olderPaidCount), Money.format(r.olderPaid))
+                    r.transfers?.takeIf { it.lateCount > 0 }?.let { ReportRow(tr("Z toho přišlo na banku (%d)", it.lateCount), Money.format(it.late)) }
+                    Text(tr("Nezapočteno: patří ke dni, kdy byl účet otevřen."), style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (r.shifts.isNotEmpty()) {
+                    HorizontalDivider()
+                    Text(tr("Směny dne"), fontWeight = FontWeight.Bold)
+                    r.shifts.forEachIndexed { i, sh ->
+                        ReportRow("${i + 1}. ${sh.label()}", sh.counted?.let { c ->
+                            Money.format(c) + (sh.expected?.takeIf { it != c }?.let { e -> " (" + tr("rozdíl") + " " + Money.format(c - e) + ")" } ?: "")
+                        } ?: tr("běží"))
+                    }
                 }
                 if (vatPayer && r.byVat.isNotEmpty()) {
                     HorizontalDivider()
@@ -194,6 +224,15 @@ private fun ReportBody(r: DailyReport, vatPayer: Boolean, onPrint: () -> Unit, o
                 }
             }
         }
+        // What was sold that day: each item with its pieces, then the categories, then what still waits on the parkings.
+        if (r.items.isNotEmpty()) ItemsCard(tr("Prodané položky"), r.items)
+        if (r.byCategory.isNotEmpty()) Card(Modifier.widthIn(max = 520.dp).fillMaxWidth().padding(top = 12.dp)) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(tr("Podle kategorií"), fontWeight = FontWeight.Bold)
+                r.byCategory.forEach { ReportRow(tr(it.label) + " · " + cz.flos.core.Qty.format(it.count) + " " + tr("ks"), Money.format(it.total)) }
+            }
+        }
+        if (r.parkedItems.isNotEmpty()) ItemsCard(tr("Položky na parkovišti (čeká)"), r.parkedItems)
         FlowRow(Modifier.padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = onPrint) {
                 Icon(Icons.Filled.Print, null); Text(tr("  Vytisknout uzávěrku"))
@@ -201,6 +240,37 @@ private fun ReportBody(r: DailyReport, vatPayer: Boolean, onPrint: () -> Unit, o
             FilledTonalButton(onClick = onExport) {
                 Icon(Icons.Rounded.FileDownload, null); Text("  " + tr("Export do Excelu"))
             }
+            FilledTonalButton(onClick = onEmail) {
+                Icon(Icons.Rounded.Email, null); Text("  " + tr("Poslat e-mailem"))
+            }
+        }
+    }
+}
+
+/** Items with their pieces: name, pieces (cancelled pieces in red) and amount. */
+@Composable
+internal fun ItemsCard(title: String, items: List<cz.flos.core.ShiftReport.ItemRow>) {
+    Card(Modifier.widthIn(max = 520.dp).fillMaxWidth().padding(top = 12.dp)) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(title, fontWeight = FontWeight.Bold)
+            Row {
+                Text(tr("Položka"), Modifier.weight(1f), style = MaterialTheme.typography.labelMedium)
+                Text(tr("Ks"), Modifier.widthIn(min = 48.dp), style = MaterialTheme.typography.labelMedium)
+                Spacer(Modifier.widthIn(min = 12.dp))
+                Text(tr("Celkem"), style = MaterialTheme.typography.labelMedium)
+            }
+            HorizontalDivider()
+            items.forEach { i ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(i.name, Modifier.weight(1f))
+                    Text(cz.flos.core.Qty.format(i.qty) + if (i.storno > 0) " (−" + cz.flos.core.Qty.format(i.storno) + ")" else "",
+                        Modifier.widthIn(min = 48.dp), fontWeight = FontWeight.Bold, color = if (i.storno > 0) MaterialTheme.colorScheme.error else androidx.compose.ui.graphics.Color.Unspecified)
+                    Spacer(Modifier.widthIn(min = 12.dp))
+                    Text(Money.format(i.total))
+                }
+            }
+            HorizontalDivider()
+            ReportRow(tr("Kusů celkem"), cz.flos.core.Qty.format(cz.flos.core.Qty.norm(items.sumOf { it.qty })), bold = true)
         }
     }
 }

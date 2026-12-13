@@ -84,6 +84,21 @@ fun ReceiptStatsScreen(vm: PosViewModel) {
                 if (s.stornos > 0) Kpi(tr("Storen"), s.stornos.toString())
             }
         }
+        // The QR part: QR receipts of the period plus the Parkoviště QR bills still waiting (their money comes to the bank too).
+        item(key = "qr") {
+            val qr = s.byPayment.firstOrNull { it.label == cz.flos.core.PaymentMethod.QR_TRANSFER.label }
+            val parkedQr = parkedNow.filter { it.sale.parkingKind == cz.flos.core.ParkedBills.Kind.QR }
+            Card(shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(tr("QR platby"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Kpi(tr("QR účtenky"), "${qr?.quantity?.toInt() ?: 0} · ${Money.format(qr?.amount ?: 0L)}")
+                        Kpi(tr("Parkoviště QR – čeká"), "${parkedQr.size} · ${Money.format(parkedQr.sumOf { it.sale.total })}")
+                        Kpi(tr("QR celkem vč. parkoviště"), Money.format((qr?.amount ?: 0L) + parkedQr.sumOf { it.sale.total }))
+                    }
+                }
+            }
+        }
         // Parked bills, each parking on its own card: still waiting now, and what happened to them in the period.
         // Not part of the receipts above until they are paid.
         cz.flos.core.ParkedBills.Kind.entries.forEach { kind ->

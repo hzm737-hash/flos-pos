@@ -50,8 +50,8 @@ class ForeignPaymentTest {
             .copy(transfers = TransferSummary(confirmedCount = 2, confirmed = 50000, waitingCount = 1, waiting = 25500, lateCount = 1, late = 12000,
                 openCount = 3, open = 40000, overdueCount = 1, overdue = 14500))
         val text = ReceiptLayout.toPlainText(r.layout(BusinessInfo("Flos"), 48), 48)
-        assertTrue(text, text.contains("Čeká (1)"))
-        assertTrue(text, text.contains("Doplaceno za dřívější dny (1)"))
+        assertTrue(text, text.contains("Čeká na banku (1)"))
+        assertTrue(text, text.contains("Z toho přišlo na banku (1)"))
         assertTrue(text, text.contains("Z toho po splatnosti (1)"))
     }
 

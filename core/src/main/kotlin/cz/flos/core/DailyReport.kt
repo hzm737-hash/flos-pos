@@ -37,6 +37,24 @@ data class TransferSummary(
     val isNotEmpty: Boolean get() = confirmedCount + waitingCount + lateCount + openCount > 0
 }
 
+/** One shift of the day: when the cash box was opened and closed, cash counted and expected. */
+data class DayShift(val from: java.time.LocalDateTime, val to: java.time.LocalDateTime?, val counted: Long? = null, val expected: Long? = null) {
+    fun label(): String {
+        val f = java.time.format.DateTimeFormatter.ofPattern("H:mm")
+        return from.format(f) + "–" + (to?.format(f) ?: "")
+    }
+}
+
+/** "Prodané položky": each item with its pieces (and cancelled pieces) and amount. Nothing when empty. */
+fun itemBlocks(title: String, items: List<ShiftReport.ItemRow>, l: ReceiptLayout): List<ReceiptBlock> = if (items.isEmpty()) emptyList() else buildList {
+    add(ReceiptBlock.Separator)
+    add(ReceiptBlock.Line(title, bold = true))
+    items.forEach { i ->
+        ReceiptLayout.wrap(i.name, l.width).forEach { add(ReceiptBlock.Line(it)) }
+        add(ReceiptBlock.Line(l.twoCol("  " + Qty.format(i.qty) + " ks" + (if (i.storno > 0) ", storno " + Qty.format(i.storno) else ""), Money.format(i.total, ""))))
+    }
+}
+
 data class DailyReport(
     val date: LocalDate,
     val receiptCount: Int,
@@ -47,9 +65,26 @@ data class DailyReport(
     /** Tips received with these sales; not part of [total] or the VAT base. */
     val tips: Long = 0,
     val transfers: TransferSummary? = null,
-    /** Parked bills still unpaid: listed for checking, not part of [total]. */
+    /**
+     * Parked bills of the day still unpaid. Parkoviště QR is [ParkedLine.counted] and goes into [dayTotal];
+     * Parkoviště Hotově is only shown. Neither is part of [total] (the receipts).
+     */
     val parked: List<ParkedLine> = emptyList(),
+    /** Items sold on the receipts of the day, with how many pieces (and how many cancelled). */
+    val items: List<ShiftReport.ItemRow> = emptyList(),
+    /** Categories of the day: pieces and amount. */
+    val byCategory: List<ShiftReport.Row> = emptyList(),
+    /** Items on the parked bills of the day still waiting for payment (all parkings). */
+    val parkedItems: List<ShiftReport.ItemRow> = emptyList(),
+    /** Bills opened on earlier days and paid today (any payment), not part of [total]: they belong to their own day. */
+    val olderPaidCount: Int = 0,
+    val olderPaid: Long = 0,
+    /** The shifts (cash box open → close) that ran on this day. */
+    val shifts: List<DayShift> = emptyList(),
 ) {
+    /** What the day made: the receipts plus the unpaid Parkoviště QR bills (their money comes to the bank). */
+    val dayTotal: Long get() = total + parked.countedTotal()
+
     fun layout(business: BusinessInfo, width: Int): List<ReceiptBlock> {
         val l = ReceiptLayout(width)
         return buildList {
@@ -61,20 +96,40 @@ data class DailyReport(
             if (cancelledCount > 0) add(ReceiptBlock.Line(l.twoCol("Stornováno", cancelledCount.toString())))
             PaymentMethod.entries.forEach { add(ReceiptBlock.Line(l.twoCol(it.label, Money.format(byPayment[it] ?: 0)))) }
             add(ReceiptBlock.Line(l.twoCol("TRŽBA CELKEM", Money.format(total)), bold = true))
+            parked.filter { it.counted && it.count > 0 }.forEach { add(ReceiptBlock.Line(l.twoCol("+ ${it.title} – čeká (${it.count})", Money.format(it.total)))) }
+            if (dayTotal != total) add(ReceiptBlock.Line(l.twoCol("CELKEM ZA DEN", Money.format(dayTotal)), bold = true))
             if (tips != 0L) {
                 add(ReceiptBlock.Line(l.twoCol("Spropitné (mimo DPH)", Money.format(tips))))
                 add(ReceiptBlock.Line(l.twoCol("Přijato celkem", Money.format(total + tips))))
             }
             transfers?.let { t ->
                 add(ReceiptBlock.Separator)
-                add(ReceiptBlock.Line("Převody a QR platby", bold = true))
-                add(ReceiptBlock.Line(l.twoCol("Přišlo (${t.confirmedCount})", Money.format(t.confirmed))))
-                add(ReceiptBlock.Line(l.twoCol("Čeká (${t.waitingCount})", Money.format(t.waiting))))
-                if (t.lateCount > 0) add(ReceiptBlock.Line(l.twoCol("Doplaceno za dřívější dny (${t.lateCount})", Money.format(t.late))))
+                add(ReceiptBlock.Line("QR platby a převody dne", bold = true))
+                add(ReceiptBlock.Line(l.twoCol("Banka potvrdila (${t.confirmedCount})", Money.format(t.confirmed))))
+                add(ReceiptBlock.Line(l.twoCol("Čeká na banku (${t.waitingCount})", Money.format(t.waiting))))
                 if (t.openCount > 0) add(ReceiptBlock.Line(l.twoCol("Neuhrazeno celkem (${t.openCount})", Money.format(t.open))))
                 if (t.overdueCount > 0) add(ReceiptBlock.Line(l.twoCol("Z toho po splatnosti (${t.overdueCount})", Money.format(t.overdue)), bold = true))
             }
             addAll(parkedBlocks(parked, l))
+            if (olderPaidCount > 0 || (transfers?.lateCount ?: 0) > 0) {
+                add(ReceiptBlock.Separator)
+                add(ReceiptBlock.Line("Doplaceno dnes za starší účty", bold = true))
+                add(ReceiptBlock.Line(l.twoCol("Zaplaceno dnes ($olderPaidCount)", Money.format(olderPaid))))
+                transfers?.takeIf { it.lateCount > 0 }?.let { add(ReceiptBlock.Line(l.twoCol("Z toho přišlo na banku (${it.lateCount})", Money.format(it.late)))) }
+                add(ReceiptBlock.Line("  nezapočteno, patří ke svému dni"))
+            }
+            if (shifts.isNotEmpty()) {
+                add(ReceiptBlock.Separator)
+                add(ReceiptBlock.Line("Směny dne", bold = true))
+                shifts.forEachIndexed { i, sh -> add(ReceiptBlock.Line(l.twoCol("${i + 1}. ${sh.label()}", sh.counted?.let { Money.format(it) } ?: "běží"))) }
+            }
+            addAll(itemBlocks("Prodané položky", items, l))
+            if (byCategory.isNotEmpty()) {
+                add(ReceiptBlock.Separator)
+                add(ReceiptBlock.Line("Podle kategorie", bold = true))
+                byCategory.forEach { add(ReceiptBlock.Line(l.twoCol("${it.label} (${Qty.format(it.count)} ks)", Money.format(it.total)))) }
+            }
+            addAll(itemBlocks("Položky na parkovišti (čeká)", parkedItems, l))
             if (business.vatPayer && byVat.isNotEmpty()) {
                 add(ReceiptBlock.Separator)
                 byVat.forEach {
@@ -96,21 +151,40 @@ data class DailyReport(
         t.line(); t.line("Způsob platby", "Celkem")
         PaymentMethod.entries.forEach { t.line(it.label, m(byPayment[it] ?: 0)) }
         t.line("TRŽBA CELKEM", m(total))
+        parked.filter { it.counted && it.count > 0 }.forEach { t.line("+ ${it.title} – čeká", m(it.total)) }
+        if (dayTotal != total) t.line("CELKEM ZA DEN", m(dayTotal))
         if (tips != 0L) {
             t.line("Spropitné (mimo DPH)", m(tips))
             t.line("Přijato celkem", m(total + tips))
         }
         transfers?.let { tr ->
-            t.line(); t.line("Převody a QR platby", "Počet", "Celkem")
-            t.line("Přišlo", tr.confirmedCount.toString(), m(tr.confirmed))
-            t.line("Čeká", tr.waitingCount.toString(), m(tr.waiting))
-            t.line("Doplaceno za dřívější dny", tr.lateCount.toString(), m(tr.late))
+            t.line(); t.line("QR platby a převody dne", "Počet", "Celkem")
+            t.line("Banka potvrdila", tr.confirmedCount.toString(), m(tr.confirmed))
+            t.line("Čeká na banku", tr.waitingCount.toString(), m(tr.waiting))
+            t.line("Z toho přišlo na banku za starší účty", tr.lateCount.toString(), m(tr.late))
             t.line("Neuhrazeno celkem", tr.openCount.toString(), m(tr.open))
             t.line("Z toho po splatnosti", tr.overdueCount.toString(), m(tr.overdue))
         }
         if (parked.isNotEmpty()) {
-            t.line(); t.line("Zaparkováno – nezapočteno", "Počet", "Celkem")
-            parked.forEach { t.line(it.title, it.count.toString(), m(it.total)) }
+            t.line(); t.line("Parkoviště – čeká na platbu", "Počet", "Celkem", "Započteno")
+            parked.forEach { t.line(it.title, it.count.toString(), m(it.total), if (it.counted) "ano" else "ne") }
+        }
+        t.line(); t.line("Doplaceno dnes za starší účty", olderPaidCount.toString(), m(olderPaid))
+        if (shifts.isNotEmpty()) {
+            t.line(); t.line("Směna", "Od–do", "Spočítáno", "Očekáváno")
+            shifts.forEachIndexed { i, sh -> t.line("${i + 1}.", sh.label(), sh.counted?.let(m) ?: "", sh.expected?.let(m) ?: "") }
+        }
+        if (items.isNotEmpty()) {
+            t.line(); t.line("Položka", "Množství", "Storno", "Celkem")
+            items.forEach { t.line(it.name, Qty.format(it.qty), Qty.format(it.storno), m(it.total)) }
+        }
+        if (byCategory.isNotEmpty()) {
+            t.line(); t.line("Kategorie", "Množství", "Celkem")
+            byCategory.forEach { t.line(it.label, Qty.format(it.count), m(it.total)) }
+        }
+        if (parkedItems.isNotEmpty()) {
+            t.line(); t.line("Položky na parkovišti (čeká)", "Množství", "Celkem")
+            parkedItems.forEach { t.line(it.name, Qty.format(it.qty), m(it.total)) }
         }
         if (vatPayer && byVat.isNotEmpty()) {
             t.line(); t.line("Sazba DPH", "Základ", "DPH", "Celkem")
