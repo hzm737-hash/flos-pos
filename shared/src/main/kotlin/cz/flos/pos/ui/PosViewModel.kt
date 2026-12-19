@@ -2377,6 +2377,28 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
             cz.flos.core.ParkedLine(kind.title, own.size, own.sumOf { s -> s.sale.total }, counted = kind == cz.flos.core.ParkedBills.Kind.QR)
         }
 
+    /** The categories counted as pizza: chosen in the settings, else those whose name says pizza. */
+    fun pizzaCategoryNames(): Set<String> {
+        val chosen = settings.value.pizzaCategories.split('|').map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+        return chosen.ifEmpty { categories.value.map { it.name }.filter { cz.flos.core.PizzaCount.looksLikePizza(it) }.toSet() }
+    }
+
+    /** Pizzas on these bills (cancelled ones left out); a half counts 0.5. */
+    suspend fun pizzaQty(sales: List<SaleWithItems>): Double = withContext(Dispatchers.IO) {
+        val names = pizzaCategoryNames()
+        val cats = categories.value.filter { it.name in names }.map { it.id }.toSet()
+        if (cats.isEmpty()) return@withContext 0.0
+        val pizza = catalog.allProducts().filter { it.categoryId in cats }.map { it.id }.toSet()
+        cz.flos.core.Qty.norm(sales.filter { !it.sale.cancelled }.sumOf { sw -> sw.toCart().items.filter { it.productId in pizza }.sumOf { it.quantity } })
+    }
+
+    /** Pizzas made: [paid] receipts plus the parked bills of [parked] by parking. */
+    private suspend fun pizzaCount(paid: List<SaleWithItems>, parked: List<SaleWithItems>) = cz.flos.core.PizzaCount(
+        sold = pizzaQty(paid),
+        parkedQr = pizzaQty(parked.filter { it.sale.parkingKind == cz.flos.core.ParkedBills.Kind.QR }),
+        parkedCash = pizzaQty(parked.filter { it.sale.parkingKind == cz.flos.core.ParkedBills.Kind.CASH }),
+    )
+
     /** Parked bills still unpaid, parked in [from, to). */
     private fun parkedIn(from: Long, to: Long?) = parkedBills.value.filter { sw ->
         val at = sw.sale.openedAt ?: sw.sale.createdAt
@@ -2447,6 +2469,7 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
         return DailyReport.of(date, day.map { it.toSummary() }).copy(
             transfers = summary.takeIf { it.isNotEmpty }, parked = parkedWaiting(from, to),
             items = sold.items, byCategory = sold.byCategory, parkedItems = itemReport(parkedIn(from, to)).items,
+            pizzas = pizzaCount(day.filter { it.sale.status == SaleStatus.PAID.name }, parkedIn(from, to)),
             olderPaidCount = older.size, olderPaid = older.sumOf { it.received },
             shifts = shiftSpans().filter { it.from < to && (it.to ?: Long.MAX_VALUE) >= from }.sortedBy { it.from }.map { sp ->
                 fun t(ms: Long) = LocalDateTime.ofInstant(Instant.ofEpochMilli(ms), zone)
@@ -2570,7 +2593,11 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
 
     // ---- Cash drawer and shifts ----
     /** A shift: from the previous close (or the first sale) to its own close; [to] null = the shift running now. */
-    data class ShiftSpan(val from: Long, val to: Long?, val counted: Long? = null, val expected: Long? = null, val cashier: String = "")
+    /**
+     * One shift. [parkedFrom] is the previous shift's close: bills parked after it belong to this shift even when they
+     * were parked before its change money or first paid receipt ([from]). Null = from [from].
+     */
+    data class ShiftSpan(val from: Long, val to: Long?, val counted: Long? = null, val expected: Long? = null, val cashier: String = "", val parkedFrom: Long? = null)
 
     /** All shifts, newest first, for "Uzávěrky směn". */
     suspend fun shiftSpans(): List<ShiftSpan> = withContext(Dispatchers.IO) {
@@ -2580,11 +2607,11 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
         for (c in closes) {
             // The start is when the shift really began: its change money, else the first sale after the last close.
             val start = cashDao.firstFloatAfter(prev)?.at?.takeIf { it < c.at } ?: firstSaleAfter(prev, c.at) ?: prev
-            out += ShiftSpan(start, c.at, c.amount, c.expected, c.cashier)
+            out += ShiftSpan(start, c.at, c.amount, c.expected, c.cashier, parkedFrom = prev)
             prev = c.at
         }
         val runningStart = cashDao.firstFloatAfter(prev)?.at ?: firstSaleAfter(prev, Long.MAX_VALUE)
-        if (runningStart != null) out += ShiftSpan(runningStart, null)
+        if (runningStart != null) out += ShiftSpan(runningStart, null, parkedFrom = prev)
         out.reversed()
     }
 
@@ -2620,7 +2647,12 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
         val close = moves.lastOrNull { it.cashKind == CashKind.CLOSE }
         val cash = cz.flos.core.ShiftCash(time(float?.at ?: span.from), float?.amount, close?.let { time(it.at) }, close?.amount, close?.expected)
         cz.flos.core.ShiftReport.of(time(span.from), span.to?.let { time(it) }, rows, cashMoves, cash)
-            .copy(parked = parkedWaiting(span.from, span.to), parkedItems = itemReport(parkedIn(span.from, span.to)).items)
+            .let { r ->
+                // Bills parked since the previous close, so the shift shows the same bills as the parking screens.
+                val pf = minOf(span.parkedFrom ?: span.from, span.from)
+                val parked = parkedIn(pf, span.to)
+                r.copy(parked = parkedWaiting(pf, span.to), parkedItems = itemReport(parked).items, pizzas = pizzaCount(sales, parked))
+            }
     }
 
     fun printShiftReport(r: cz.flos.core.ShiftReport) {
@@ -2667,7 +2699,8 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
         val state = cashState.value
         val now = System.currentTimeMillis()
         // The shift that ends now, from its start (or the last close) to now.
-        val shiftSummary = shiftReport(ShiftSpan(shiftSpans().firstOrNull { it.to == null }?.from ?: state.since, now))
+        val running = shiftSpans().firstOrNull { it.to == null }
+        val shiftSummary = shiftReport(ShiftSpan(running?.from ?: state.since, now, parkedFrom = running?.parkedFrom))
         cashDao.insert(CashMovementEntity(at = now, kind = CashKind.CLOSE.name, amount = counted, cashier = s.cashier, expected = state.expected))
         if (leaveFloat > 0) {
             cashDao.insert(CashMovementEntity(at = now + 1, kind = CashKind.FLOAT.name, amount = leaveFloat, cashier = s.cashier))

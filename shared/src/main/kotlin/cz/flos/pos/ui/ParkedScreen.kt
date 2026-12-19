@@ -37,9 +37,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -115,6 +118,10 @@ fun ParkedScreen(vm: PosViewModel, kind: ParkedBills.Kind?, onEdit: () -> Unit) 
                 vm.updateSettings { it.copy(parkedAlertDays = d) }
             }
         }
+        // How many pizzas are on the bills waiting here (T-Park: each parking and both together).
+        PizzaBar(vm, bills, kind)
+        // T-Park: which categories count as pizza.
+        if (kind == null) PizzaCategoryPicker(vm)
         // Parkoviště Hotově: what is on its bills, each item with its pieces, like "Podle kategorií" in the statistics.
         if (kind == ParkedBills.Kind.CASH && bills.isNotEmpty()) ParkedItemsBox(bills)
         if (bills.isNotEmpty()) OutlinedTextField(
@@ -342,6 +349,53 @@ private fun ParkTotal(label: String, count: Int, amount: Long, color: Color, mod
             Text(label, style = MaterialTheme.typography.labelMedium, color = color, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(Money.format(amount), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold, maxLines = 1)
             Text(tr("%d účtů", count), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+/** "Pizzy" line: pizzas on the waiting bills of this parking; on T-Park each parking and the sum. */
+@Composable
+private fun PizzaBar(vm: PosViewModel, bills: List<SaleWithItems>, kind: ParkedBills.Kind?) {
+    val key = bills.map { it.sale.id to it.sale.total }
+    var counts by remember { mutableStateOf<Map<ParkedBills.Kind?, Double>>(emptyMap()) }
+    val settings by vm.settings.collectAsState()
+    val cats by vm.categories.collectAsState()
+    LaunchedEffect(key, settings.pizzaCategories, cats) {
+        counts = buildMap {
+            ParkedBills.Kind.entries.forEach { k -> put(k, vm.pizzaQty(bills.filter { it.sale.parkingKind == k })) }
+            put(null, cz.flos.core.Qty.norm(ParkedBills.Kind.entries.sumOf { this[it] ?: 0.0 }))
+        }
+    }
+    if (bills.isEmpty() || counts.isEmpty()) return
+    Surface(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 8.dp), shape = RoundedCornerShape(12.dp),
+        color = FlosColors.Tomato.copy(alpha = 0.10f)) {
+        Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(tr("Pizzy na parkovišti"), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            if (kind == null) ParkedBills.Kind.entries.forEach { k ->
+                Text(tr(k.title) + ": " + cz.flos.core.Qty.format(counts[k] ?: 0.0), Modifier.padding(end = 16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Text(cz.flos.core.Qty.format(counts[kind] ?: 0.0) + " " + tr("ks"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+/** Chips to choose the categories counted as pizza; none chosen = the categories whose name says pizza. */
+@OptIn(ExperimentalLayoutApi::class, androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun PizzaCategoryPicker(vm: PosViewModel) {
+    val settings by vm.settings.collectAsState()
+    val cats by vm.categories.collectAsState()
+    if (cats.isEmpty()) return
+    val chosen = remember(settings.pizzaCategories, cats) { vm.pizzaCategoryNames() }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 8.dp)) {
+        Text(tr("Kategorie, které se počítají jako pizza"), style = MaterialTheme.typography.labelLarge)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            cats.map { it.name }.distinct().forEach { name ->
+                FilterChip(selected = name in chosen, onClick = {
+                    val next = if (name in chosen) chosen - name else chosen + name
+                    vm.updateSettings { it.copy(pizzaCategories = next.joinToString("|")) }
+                }, label = { Text(name) })
+            }
         }
     }
 }
