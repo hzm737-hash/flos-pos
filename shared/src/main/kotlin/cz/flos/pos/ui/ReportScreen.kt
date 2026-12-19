@@ -168,6 +168,7 @@ private fun ReportBody(r: DailyReport, vatPayer: Boolean, overdue: List<cz.flos.
                 if (r.dayTotal != r.total) ReportRow(tr("Celkem za den"), Money.format(r.dayTotal), bold = true)
                 ReportRow(tr("Počet účtenek"), r.receiptCount.toString())
                 if (r.cancelledCount > 0) ReportRow(tr("Stornováno"), r.cancelledCount.toString())
+                r.pizzas?.let { PizzaRows(it, tr("Zaplacené účtenky")) }
                 Text(tr("Každý účet patří ke dni, kdy byl otevřen, i když se zaplatil později."),
                     style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 HorizontalDivider()
@@ -314,4 +315,14 @@ private fun TransfersCard(vm: PosViewModel) {
             }
         }
     }
+}
+
+/** "Pizzy celkem" with the paid part and each parking. */
+@Composable
+internal fun PizzaRows(p: cz.flos.core.PizzaCount, soldLabel: String) {
+    HorizontalDivider()
+    ReportRow(tr("Pizzy celkem"), cz.flos.core.Qty.format(p.total) + " " + tr("ks"), bold = true)
+    ReportRow("  " + soldLabel, cz.flos.core.Qty.format(p.sold) + " " + tr("ks"))
+    ReportRow("  " + tr("Parkoviště QR") + " – " + tr("čeká"), cz.flos.core.Qty.format(p.parkedQr) + " " + tr("ks"))
+    ReportRow("  " + tr("Parkoviště Hotově") + " – " + tr("čeká"), cz.flos.core.Qty.format(p.parkedCash) + " " + tr("ks"))
 }

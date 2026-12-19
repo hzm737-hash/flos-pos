@@ -55,6 +55,8 @@ data class ShiftReport(
     val parked: List<ParkedLine> = emptyList(),
     /** Items on the parked bills of the period still waiting for payment. */
     val parkedItems: List<ItemRow> = emptyList(),
+    /** Pizzas made in the period: paid receipts and the period's bills still waiting in each parking. */
+    val pizzas: PizzaCount? = null,
 ) {
     /** The receipts plus the unpaid Parkoviště QR bills of the period. */
     val grandTotal: Long get() = total + parked.countedTotal()
@@ -70,6 +72,7 @@ data class ShiftReport(
         add(ReceiptBlock.Line(l.twoCol("TRŽBA SMĚNY", Money.format(total)), bold = true))
         parked.filter { it.counted && it.count > 0 }.forEach { add(ReceiptBlock.Line(l.twoCol("+ ${it.title} – čeká (${it.count})", Money.format(it.total)))) }
         if (grandTotal != total) add(ReceiptBlock.Line(l.twoCol("CELKEM SMĚNY", Money.format(grandTotal)), bold = true))
+        pizzas?.let { addAll(it.blocks(l)) }
         addAll(parkedBlocks(parked, l))
         addAll(itemBlocks("Prodané položky", items, l))
         if (byCategory.isNotEmpty()) {
@@ -166,6 +169,7 @@ data class ShiftReport(
             line(); line("Položky na parkovišti (čeká)", "Množství", "Celkem")
             parkedItems.forEach { line(it.name, Qty.format(it.qty), m(it.total)) }
         }
+        pizzas?.let { p -> line(); line("Pizzy", "ks"); p.rows().forEach { (k, v) -> line(k, v) } }
         line(); line("CELKEM", m(total))
         if (grandTotal != total) line("CELKEM vč. Parkoviště QR", m(grandTotal))
         return out.toString()
@@ -205,6 +209,7 @@ data class ShiftReport(
                 cashMoves.forEach { m -> add(ReceiptBlock.Line(l.twoCol(m.kind + (if (m.note.isNotBlank()) " – " + m.note else ""), Money.format(m.amount)))) }
             }
             addAll(parkedBlocks(parked, l))
+            pizzas?.let { addAll(it.blocks(l)) }
             add(ReceiptBlock.Separator)
             add(ReceiptBlock.Line("Prodané položky", bold = true))
             items.forEach { i ->

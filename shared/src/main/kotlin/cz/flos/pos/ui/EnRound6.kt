@@ -282,5 +282,11 @@ internal object EnRound6 {
         "Telefon u účtu není (přidejte ho do poznámky)." to "No phone on the bill (add it to the note).",
         "Otevřít T-Park" to "Open T-Park",
         "sleva %d %%" to "discount %d %%",
+        "Kategorie, které se počítají jako pizza" to "Categories counted as pizza",
+        "Pizzy" to "Pizzas",
+        "Pizzy celkem" to "Pizzas in total",
+        "Pizzy na parkovišti" to "Pizzas waiting here",
+        "Zaplacené účtenky" to "Paid receipts",
+        "čeká" to "waiting",
     )
 }

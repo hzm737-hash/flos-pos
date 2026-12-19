@@ -81,6 +81,8 @@ data class DailyReport(
     val olderPaid: Long = 0,
     /** The shifts (cash box open → close) that ran on this day. */
     val shifts: List<DayShift> = emptyList(),
+    /** Pizzas made on the day: paid receipts of the day and the day's bills still waiting in each parking. */
+    val pizzas: PizzaCount? = null,
 ) {
     /** What the day made: the receipts plus the unpaid Parkoviště QR bills (their money comes to the bank). */
     val dayTotal: Long get() = total + parked.countedTotal()
@@ -102,6 +104,7 @@ data class DailyReport(
                 add(ReceiptBlock.Line(l.twoCol("Spropitné (mimo DPH)", Money.format(tips))))
                 add(ReceiptBlock.Line(l.twoCol("Přijato celkem", Money.format(total + tips))))
             }
+            pizzas?.let { addAll(it.blocks(l)) }
             transfers?.let { t ->
                 add(ReceiptBlock.Separator)
                 add(ReceiptBlock.Line("QR platby a převody dne", bold = true))
@@ -157,6 +160,7 @@ data class DailyReport(
             t.line("Spropitné (mimo DPH)", m(tips))
             t.line("Přijato celkem", m(total + tips))
         }
+        pizzas?.let { p -> t.line(); t.line("Pizzy", "ks"); p.rows().forEach { (k, v) -> t.line(k, v) } }
         transfers?.let { tr ->
             t.line(); t.line("QR platby a převody dne", "Počet", "Celkem")
             t.line("Banka potvrdila", tr.confirmedCount.toString(), m(tr.confirmed))

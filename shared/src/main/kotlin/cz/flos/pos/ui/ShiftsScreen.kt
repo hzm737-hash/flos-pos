@@ -271,6 +271,7 @@ private fun ShiftReportView(vm: PosViewModel, span: PosViewModel.ShiftSpan, onBa
                     Text(tr("Parkoviště QR se počítá do celkem (peníze přijdou na banku), Parkoviště Hotově jen pro kontrolu. Účtenka vznikne až po zaplacení."),
                         style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
+                r.pizzas?.let { p -> ReportCard(tr("Pizzy")) { PizzaRows(p, tr("Zaplacené účtenky")) } }
 
                 // 8. Best-selling items.
                 ReportCard(tr("Nejprodávanější položky")) {
