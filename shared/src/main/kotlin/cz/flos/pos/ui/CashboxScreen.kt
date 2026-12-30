@@ -77,7 +77,7 @@ fun CashboxScreen(vm: PosViewModel, open: (Screen) -> Unit) {
                                 Text(if (cash.isOpen) tr("Pokladna je otevřená") else tr("Pokladna je uzavřená"),
                                     color = if (cash.isOpen) FlosColors.Success else MaterialTheme.colorScheme.onSurfaceVariant)
                             }
-                            Text(Money.format(cash.expected), fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                            Text(Money.format(cash.inDrawer), fontSize = 22.sp, fontWeight = FontWeight.Bold)
                         }
                         if (cash.since > 0) Text(tr("Od poslední uzávěrky %s", Instant.ofEpochMilli(cash.since).atZone(ZoneId.systemDefault()).format(fmt)),
                             style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)

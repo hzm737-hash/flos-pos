@@ -72,6 +72,12 @@ class BankTest {
         assertEquals(MatchResult.Paid(9, 33500, 0), PaymentMatcher.match(IncomingPayment("u", 33500, "12345"), waiting) { it in known })
     }
 
+    @Test fun tillSymbolOfABillPaidAnotherWayNeverConfirmsAnotherReceipt() {
+        // Q-0007 was paid by card (its receipt keeps no symbol); the guest's QR payment comes too.
+        val waiting = listOf(ExpectedPayment(9, "2026800044", 33500))
+        assertEquals(MatchResult.NoMatch, PaymentMatcher.match(IncomingPayment("q", 33500, "2026900007"), waiting))
+    }
+
     @Test fun underpaidThenToppedUp() {
         val first = PaymentMatcher.match(IncomingPayment("a", 20000, "5"), listOf(ExpectedPayment(7, "5", 25000)))
         assertEquals(MatchResult.Underpaid(7, 20000, 5000), first)

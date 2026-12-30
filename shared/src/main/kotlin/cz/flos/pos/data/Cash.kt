@@ -81,6 +81,9 @@ data class CashState(
 ) {
     val expected: Long get() = float + sales - refunds + cashIn - cashOut
 
+    /** What lies in the drawer now: while the cash box is closed, also the money the last close left there. */
+    val inDrawer: Long get() = if (opened) expected else expected + left
+
     /** Open only after someone opened it: a close or a sale never opens a shift by itself. */
     val isOpen: Boolean get() = opened
 

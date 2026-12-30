@@ -99,9 +99,10 @@ private fun CashCard(vm: PosViewModel, cash: CashState) {
                 Icon(Icons.Rounded.Payments, null, tint = MaterialTheme.colorScheme.primary)
                 Text(tr("  Hotovost v pokladně"), style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.weight(1f))
-                Text(Money.format(cash.expected), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text(Money.format(cash.inDrawer), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             }
             if (cash.float != 0L) ReportRow(tr("Počáteční stav"), Money.format(cash.float))
+            if (!cash.isOpen && cash.left != 0L) ReportRow(tr("Ponecháno v zásuvce z minulé směny"), Money.format(cash.left))
             ReportRow(tr("Hotovostní tržby"), Money.format(cash.sales))
             if (cash.refunds != 0L) ReportRow(tr("Storna v hotovosti"), Money.format(-cash.refunds))
             if (cash.cashIn != 0L) ReportRow(tr("Vklady"), Money.format(cash.cashIn))
@@ -109,8 +110,8 @@ private fun CashCard(vm: PosViewModel, cash: CashState) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilledTonalButton(onClick = { dialog = CashKind.IN }) { Icon(Icons.Rounded.Add, null); Text(tr(" Vklad")) }
                 FilledTonalButton(onClick = { dialog = CashKind.OUT }) { Icon(Icons.Rounded.Remove, null); Text(tr(" Výběr")) }
-                // A closed cash box with nothing new in it has nothing to close.
-                if (cash.isOpen || cash.expected != 0L) Button(onClick = { dialog = CashKind.CLOSE }) { Icon(Icons.Rounded.Lock, null); Text(tr(" Uzavřít směnu")) }
+                // Only an open cash box can be closed; what came after the last close is counted in the next shift.
+                if (cash.isOpen) Button(onClick = { dialog = CashKind.CLOSE }) { Icon(Icons.Rounded.Lock, null); Text(tr(" Uzavřít směnu")) }
             }
         }
     }
