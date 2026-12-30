@@ -270,6 +270,7 @@ private fun ShiftReportView(vm: PosViewModel, span: PosViewModel.ShiftSpan, onBa
                     r.parked.forEach { p -> RowLine(tr(p.title) + " · " + (if (p.counted) tr("započteno") else tr("nezapočteno")), p.count.toString(), Money.format(p.total)) }
                     Text(tr("Parkoviště QR se počítá do celkem (peníze přijdou na banku), Parkoviště Hotově jen pro kontrolu. Účtenka vznikne až po zaplacení."),
                         style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    r.openOrders?.takeIf { it.count > 0 }?.let { o -> RowLine(tr(o.title) + " · " + tr("nezapočteno"), o.count.toString(), Money.format(o.total)) }
                 }
                 r.pizzas?.let { p -> ReportCard(tr("Pizzy")) { PizzaRows(p, tr("Zaplacené účtenky")) } }
 
@@ -328,6 +329,8 @@ private fun ShiftReportView(vm: PosViewModel, span: PosViewModel.ShiftSpan, onBa
                         Text(Money.format(r.total), color = Color.White, fontWeight = FontWeight.Bold)
                     }
                 }
+                // Parkoviště QR bills an earlier shift already counted while they waited: taken off, so no money is counted twice.
+                if (r.countedBefore.count > 0) RowLine("− " + tr(r.countedBefore.label), Qty.format(r.countedBefore.count), Money.format(-r.countedBefore.total))
                 if (r.grandTotal != r.total) Surface(shape = RoundedCornerShape(18.dp), color = FlosColors.GoldDeep) {
                     Row(Modifier.fillMaxWidth().padding(16.dp)) {
                         Text(tr("Celkem vč. Parkoviště QR"), color = Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))

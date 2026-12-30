@@ -97,6 +97,14 @@ fun CashboxScreen(vm: PosViewModel, open: (Screen) -> Unit) {
                                     style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
+                        if (!cash.isOpen) {
+                            if (cash.left > 0) CashLine(tr("Ponecháno v zásuvce z minulé směny"), cash.left)
+                            if (cash.sales != 0L || cash.refunds != 0L) {
+                                CashLine(tr("Hotovost přijatá po uzavření"), cash.sales - cash.refunds)
+                                Text(tr("Započítá se do příští směny. Pokladnu otevřete tlačítkem Otevřít pokladnu."),
+                                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
                         if (cash.isOpen) {
                             CashLine(tr("Počáteční stav"), cash.float)
                             CashLine(tr("Hotovostní tržby"), cash.sales)
@@ -130,7 +138,7 @@ fun CashboxScreen(vm: PosViewModel, open: (Screen) -> Unit) {
     }
 
     dialog?.let { kind ->
-        CashboxDialog(kind, cash.expected, parked = if (kind == CashKind.CLOSE) vm.parkedWaiting(0, null) else emptyList(), onDismiss = { dialog = null }) { amount, leave, note ->
+        CashboxDialog(kind, cash.expected, left = cash.left, parked = if (kind == CashKind.CLOSE) vm.parkedWaiting(0, null) else emptyList(), onDismiss = { dialog = null }) { amount, leave, note ->
             when (kind) {
                 CashKind.FLOAT -> vm.openShift(amount)
                 CashKind.CLOSE -> vm.closeShift(amount, leave)
@@ -168,8 +176,9 @@ private fun CashLine(label: String, amount: Long) {
  * CLOSE: the cash counted and what stays for the next shift (a shift report is printed).
  */
 @Composable
-private fun CashboxDialog(kind: CashKind, expected: Long, parked: List<cz.flos.core.ParkedLine> = emptyList(), onDismiss: () -> Unit, onConfirm: (Long, Long, String) -> Unit) {
-    var amount by remember { mutableStateOf("") }
+private fun CashboxDialog(kind: CashKind, expected: Long, left: Long = 0, parked: List<cz.flos.core.ParkedLine> = emptyList(), onDismiss: () -> Unit, onConfirm: (Long, Long, String) -> Unit) {
+    // Opening offers what the last close left in the drawer; it can be changed.
+    var amount by remember { mutableStateOf(if (kind == CashKind.FLOAT && left > 0) Money.format(left, "").trim() else "") }
     var leave by remember { mutableStateOf("") }
     var note by remember { mutableStateOf("") }
     val parsed = Money.parse(amount)
@@ -202,7 +211,7 @@ private fun CashboxDialog(kind: CashKind, expected: Long, parked: List<cz.flos.c
                         parsed?.let { Text(tr("Rozdíl") + ": " + Money.format(it - expected)) }
                         OutlinedTextField(leave, { leave = it }, singleLine = true, label = { Text(tr("Nechat v pokladně na další směnu (Kč)")) },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
-                        Text(tr("Vytiskne se uzávěrka směny."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(tr("Vytiskne se uzávěrka směny. Pokladna zůstane zavřená, dokud ji znovu neotevřete."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     CashKind.IN, CashKind.OUT -> OutlinedTextField(note, { note = it }, singleLine = true, label = { Text(tr("Poznámka")) })
                     else -> {}
@@ -210,7 +219,7 @@ private fun CashboxDialog(kind: CashKind, expected: Long, parked: List<cz.flos.c
             }
         },
         confirmButton = {
-            Button(enabled = parsed != null && (parsed > 0 || closing), onClick = { onConfirm(parsed ?: 0, Money.parse(leave) ?: 0, note) }) {
+            Button(enabled = parsed != null && (parsed > 0 || parsed == 0L && (closing || kind == CashKind.FLOAT)), onClick = { onConfirm(parsed ?: 0, Money.parse(leave) ?: 0, note) }) {
                 Text(when (kind) {
                     CashKind.FLOAT -> tr("Otevřít")
                     CashKind.CLOSE -> tr("Uzavřít")

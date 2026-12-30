@@ -57,9 +57,16 @@ data class ShiftReport(
     val parkedItems: List<ItemRow> = emptyList(),
     /** Pizzas made in the period: paid receipts and the period's bills still waiting in each parking. */
     val pizzas: PizzaCount? = null,
+    /** Receipts of the period for Parkoviště QR bills an earlier close already counted as waiting: not counted again in [grandTotal]. */
+    val countedBefore: Row = Row(COUNTED_BEFORE, 0.0, 0),
+    /** Orders and tables with no receipt yet: only shown, in no total. */
+    val openOrders: ParkedLine? = null,
 ) {
-    /** The receipts plus the unpaid Parkoviště QR bills of the period. */
-    val grandTotal: Long get() = total + parked.countedTotal()
+    /**
+     * The receipts plus the unpaid Parkoviště QR bills of the period, less what an earlier close counted already. So the
+     * totals of all shifts together have every bill exactly once.
+     */
+    val grandTotal: Long get() = total - countedBefore.total + parked.countedTotal()
 
     /**
      * The short summary printed under the cash count when a shift is closed: payment methods (QR included),
@@ -71,9 +78,11 @@ data class ShiftReport(
         byPayment.forEach { r -> add(ReceiptBlock.Line(l.twoCol(r.label + " (" + Qty.format(r.count) + ")", Money.format(r.total)))) }
         add(ReceiptBlock.Line(l.twoCol("TRŽBA SMĚNY", Money.format(total)), bold = true))
         parked.filter { it.counted && it.count > 0 }.forEach { add(ReceiptBlock.Line(l.twoCol("+ ${it.title} – čeká (${it.count})", Money.format(it.total)))) }
+        if (countedBefore.count > 0) add(ReceiptBlock.Line(l.twoCol("− ${countedBefore.label} (${Qty.format(countedBefore.count)})", Money.format(-countedBefore.total))))
         if (grandTotal != total) add(ReceiptBlock.Line(l.twoCol("CELKEM SMĚNY", Money.format(grandTotal)), bold = true))
         pizzas?.let { addAll(it.blocks(l)) }
         addAll(parkedBlocks(parked, l))
+        addAll(openOrderBlocks(openOrders, l))
         addAll(itemBlocks("Prodané položky", items, l))
         if (byCategory.isNotEmpty()) {
             add(ReceiptBlock.Separator)
@@ -92,6 +101,8 @@ data class ShiftReport(
     data class ItemRow(val name: String, val qty: Double, val storno: Double, val vat: VatRate, val total: Long)
 
     companion object {
+        const val COUNTED_BEFORE = "započteno v dřívější směně"
+
         fun of(
             from: LocalDateTime, to: LocalDateTime?, sales: List<ShiftSale>,
             cashMoves: List<ShiftCashMove> = emptyList(), cash: ShiftCash? = null,
@@ -165,12 +176,14 @@ data class ShiftReport(
             line(); line("Parkoviště – čeká na platbu", "Počet", "Celkem", "Započteno")
             parked.forEach { line(it.title, it.count.toString(), m(it.total), if (it.counted) "ano" else "ne") }
         }
+        openOrders?.takeIf { it.count > 0 }?.let { line(it.title, it.count.toString(), m(it.total), "ne") }
         if (parkedItems.isNotEmpty()) {
             line(); line("Položky na parkovišti (čeká)", "Množství", "Celkem")
             parkedItems.forEach { line(it.name, Qty.format(it.qty), m(it.total)) }
         }
         pizzas?.let { p -> line(); line("Pizzy", "ks"); p.rows().forEach { (k, v) -> line(k, v) } }
         line(); line("CELKEM", m(total))
+        if (countedBefore.count > 0) line("− " + countedBefore.label, m(-countedBefore.total))
         if (grandTotal != total) line("CELKEM vč. Parkoviště QR", m(grandTotal))
         return out.toString()
     }
@@ -209,6 +222,7 @@ data class ShiftReport(
                 cashMoves.forEach { m -> add(ReceiptBlock.Line(l.twoCol(m.kind + (if (m.note.isNotBlank()) " – " + m.note else ""), Money.format(m.amount)))) }
             }
             addAll(parkedBlocks(parked, l))
+            addAll(openOrderBlocks(openOrders, l))
             pizzas?.let { addAll(it.blocks(l)) }
             add(ReceiptBlock.Separator)
             add(ReceiptBlock.Line("Prodané položky", bold = true))
@@ -220,6 +234,7 @@ data class ShiftReport(
             addAll(itemBlocks("Položky na parkovišti (čeká)", parkedItems, l))
             add(ReceiptBlock.Separator)
             add(ReceiptBlock.Line(l.twoCol("CELKEM", Money.format(total)), bold = true))
+            if (countedBefore.count > 0) add(ReceiptBlock.Line(l.twoCol("− ${countedBefore.label} (${Qty.format(countedBefore.count)})", Money.format(-countedBefore.total))))
             if (grandTotal != total) add(ReceiptBlock.Line(l.twoCol("CELKEM vč. Parkoviště QR", Money.format(grandTotal)), bold = true))
             add(ReceiptBlock.Feed(3))
         }

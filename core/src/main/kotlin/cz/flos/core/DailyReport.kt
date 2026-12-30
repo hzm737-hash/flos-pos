@@ -83,6 +83,10 @@ data class DailyReport(
     val shifts: List<DayShift> = emptyList(),
     /** Pizzas made on the day: paid receipts of the day and the day's bills still waiting in each parking. */
     val pizzas: PizzaCount? = null,
+    /** From the cash of this report to the cash that really came into the drawer that day. */
+    val cash: DayCash? = null,
+    /** Orders and tables of the day with no receipt yet: only shown, in no total. */
+    val openOrders: ParkedLine? = null,
 ) {
     /** What the day made: the receipts plus the unpaid Parkoviště QR bills (their money comes to the bank). */
     val dayTotal: Long get() = total + parked.countedTotal()
@@ -104,6 +108,12 @@ data class DailyReport(
                 add(ReceiptBlock.Line(l.twoCol("Spropitné (mimo DPH)", Money.format(tips))))
                 add(ReceiptBlock.Line(l.twoCol("Přijato celkem", Money.format(total + tips))))
             }
+            cash?.takeIf { it.differs }?.let { c ->
+                add(ReceiptBlock.Separator)
+                add(ReceiptBlock.Line("Hotovost – kontrola zásuvky", bold = true))
+                c.rows().forEach { (k, v) -> add(ReceiptBlock.Line(l.twoCol(k, Money.format(v)))) }
+                add(ReceiptBlock.Line(l.twoCol("Přišlo v hotovosti", Money.format(c.received)), bold = true))
+            }
             pizzas?.let { addAll(it.blocks(l)) }
             transfers?.let { t ->
                 add(ReceiptBlock.Separator)
@@ -114,6 +124,7 @@ data class DailyReport(
                 if (t.overdueCount > 0) add(ReceiptBlock.Line(l.twoCol("Z toho po splatnosti (${t.overdueCount})", Money.format(t.overdue)), bold = true))
             }
             addAll(parkedBlocks(parked, l))
+            addAll(openOrderBlocks(openOrders, l))
             if (olderPaidCount > 0 || (transfers?.lateCount ?: 0) > 0) {
                 add(ReceiptBlock.Separator)
                 add(ReceiptBlock.Line("Doplaceno dnes za starší účty", bold = true))
@@ -172,6 +183,12 @@ data class DailyReport(
         if (parked.isNotEmpty()) {
             t.line(); t.line("Parkoviště – čeká na platbu", "Počet", "Celkem", "Započteno")
             parked.forEach { t.line(it.title, it.count.toString(), m(it.total), if (it.counted) "ano" else "ne") }
+        }
+        openOrders?.takeIf { it.count > 0 }?.let { t.line(it.title, it.count.toString(), m(it.total), "ne") }
+        cash?.let { c ->
+            t.line(); t.line("Hotovost – kontrola zásuvky", "Celkem")
+            c.rows().forEach { (k, v) -> t.line(k, m(v)) }
+            t.line("Přišlo v hotovosti", m(c.received))
         }
         t.line(); t.line("Doplaceno dnes za starší účty", olderPaidCount.toString(), m(olderPaid))
         if (shifts.isNotEmpty()) {
