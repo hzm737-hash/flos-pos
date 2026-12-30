@@ -133,7 +133,7 @@ private fun CashDialog(kind: CashKind, cash: CashState, parked: List<cz.flos.cor
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (close) ReportRow(tr("Očekáváno v pokladně"), Money.format(cash.expected), bold = true)
                 // Parked bills are not in the drawer yet: shown so they can be checked, not counted.
-                if (close) parked.filter { it.count > 0 }.forEach { p -> ReportRow(tr("Zaparkováno – nezapočteno") + ": ${tr(p.title)} (${p.count})", Money.format(p.total)) }
+                if (close) parked.filter { it.count > 0 }.forEach { p -> ReportRow(tr("Na parkovišti – není v zásuvce") + ": ${tr(p.title)} (${p.count})", Money.format(p.total)) }
                 OutlinedTextField(amount, { amount = it }, singleLine = true,
                     label = { Text(if (close) tr("Spočítaná hotovost (Kč)") else tr("Částka (Kč)")) },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))

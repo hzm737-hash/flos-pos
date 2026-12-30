@@ -288,5 +288,10 @@ internal object EnRound6 {
         "Pizzy na parkovišti" to "Pizzas waiting here",
         "Zaplacené účtenky" to "Paid receipts",
         "čeká" to "waiting",
+        "Účet mezitím zaplatila banka. V košíku zůstalo jen to, co ještě zaplaceno není." to "The bank paid this bill meanwhile. Only what is not paid yet stays in the cart.",
+        "Tento účet už je zaplacený nebo zrušený, nic se nezměnilo." to "This bill is already paid or cancelled, nothing was changed.",
+        "Na parkovišti – není v zásuvce" to "Parked – not in the drawer",
+        "Účtenka už je stornovaná." to "The receipt is already cancelled.",
+        "Z účtenky už byly vráceny položky. Vraťte i zbylé přes „Vrátit položky“, nebo nejdřív stornujte vratku." to "Some items of this receipt were already returned. Return the rest with “Return items”, or cancel the refund first.",
     )
 }

@@ -60,7 +60,9 @@ class ImapClient(
             val search = if (afterUid > 0) "UID SEARCH UID ${afterUid + 1}:*" else "UID SEARCH SINCE ${imapDate(firstRunDays)}"
             val uids = command(search).filter { it.startsWith("* SEARCH") }
                 .flatMap { it.removePrefix("* SEARCH").trim().split(' ') }
-                .mapNotNull { it.toLongOrNull() }.filter { it > afterUid }.sorted().takeLast(max)
+                .mapNotNull { it.toLongOrNull() }.filter { it > afterUid }.sorted()
+                // Oldest first, so when more than [max] came the rest is read next time; an unknown mailbox starts with the newest.
+                .let { if (afterUid > 0) it.take(max) else it.takeLast(max) }
             val mails = uids.mapNotNull { uid -> fetch(uid)?.let { FetchedMail(uid, it) } }
             runCatching { command("LOGOUT") }
             return mails

@@ -316,8 +316,8 @@ private fun BillLines(sw: SaleWithItems, struck: Boolean = false) {
 private fun ParkedItemsBox(bills: List<SaleWithItems>) {
     val rows = remember(bills) {
         val sales = bills.map { sw ->
-            cz.flos.core.ShiftSale(sw.sale.total, PaymentMethod.CASH, items = sw.toCart().items.map {
-                cz.flos.core.ShiftItem(it.name, it.quantity, it.gross - it.discount, it.vatRate)
+            cz.flos.core.ShiftSale(sw.sale.total, PaymentMethod.CASH, items = sw.toCart().let { c -> c.items.zip(c.lineTotals) }.map { (it, amount) ->
+                cz.flos.core.ShiftItem(it.name, it.quantity, amount, it.vatRate)
             })
         }
         val now = java.time.LocalDateTime.now()

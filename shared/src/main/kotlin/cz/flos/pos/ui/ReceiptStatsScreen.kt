@@ -87,7 +87,12 @@ fun ReceiptStatsScreen(vm: PosViewModel) {
         // The QR part: QR receipts of the period plus the Parkoviště QR bills still waiting (their money comes to the bank too).
         item(key = "qr") {
             val qr = s.byPayment.firstOrNull { it.label == cz.flos.core.PaymentMethod.QR_TRANSFER.label }
-            val parkedQr = parkedNow.filter { it.sale.parkingKind == cz.flos.core.ParkedBills.Kind.QR }
+            // Only bills parked in the chosen period, like the receipts next to them (the parking cards below show all that wait).
+            val zone = ZoneId.systemDefault()
+            val parkedQr = parkedNow.filter {
+                it.sale.parkingKind == cz.flos.core.ParkedBills.Kind.QR &&
+                    Instant.ofEpochMilli(it.sale.openedAt ?: it.sale.createdAt).atZone(zone).toLocalDate() in range.first..range.second
+            }
             Card(shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(tr("QR platby"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)

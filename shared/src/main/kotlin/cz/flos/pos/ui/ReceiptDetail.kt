@@ -209,6 +209,9 @@ internal fun ReceiptDetailDialog(
                     refunds.forEach { r ->
                         LinkRow(tr("Vratka %s", r.sale.number) + " · " + date(r.sale.createdAt), Money.format(r.sale.received)) { onOpenOther(r) }
                     }
+                    if (refunds.isNotEmpty() && s.isPaid && !s.cancelled)
+                        Text(tr("Z účtenky už byly vráceny položky. Vraťte i zbylé přes „Vrátit položky“, nebo nejdřív stornujte vratku."),
+                            style = MaterialTheme.typography.bodySmall)
 
                     // How it looks printed.
                     TextButton(onClick = { showPreview = !showPreview }) {
@@ -235,7 +238,7 @@ internal fun ReceiptDetailDialog(
                         Icon(Icons.Rounded.Edit, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(tr("Upravit"))
                     }
                     if (paidOk && !s.isRefund) OutlinedButton(onClick = { editTip = true }) { Text(tr("Spropitné")) }
-                    if (paidOk) OutlinedButton(onClick = { confirmCancel = true }) {
+                    if (paidOk) OutlinedButton(onClick = { confirmCancel = true }, enabled = related.second.isEmpty()) {
                         Icon(Icons.Rounded.Block, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(tr("Storno"))
                     }
                     if (paidOk && !s.isRefund) OutlinedButton(onClick = { refunding = true }) {
@@ -409,7 +412,7 @@ private fun EditReceiptDialog(vm: PosViewModel, sw: SaleWithItems, onDismiss: ()
         onDismissRequest = { confirmItems = false },
         title = { Text(tr("Stornovat účtenku %s a opravit položky?", s.number)) },
         text = { Text(tr("Účtenka se stornuje (storno doklad) a její položky se otevřou v košíku. Po opravě ji zaplaťte jako novou.")) },
-        confirmButton = { Button(onClick = { vm.correctItems(sw, reason); confirmItems = false; onItems() }) { Text(tr("Stornovat a opravit")) } },
+        confirmButton = { Button(onClick = { confirmItems = false; vm.correctItems(sw, reason, onItems) }) { Text(tr("Stornovat a opravit")) } },
         dismissButton = { TextButton(onClick = { confirmItems = false }) { Text(tr("Zpět")) } },
     )
 }

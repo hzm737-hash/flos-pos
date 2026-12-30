@@ -168,6 +168,18 @@ class DriverTest {
         assertTrue(b.drivers.single().alert)
         assertEquals(Drivers.RETURNING, b.drivers.single().status)
 
+        // Forgotten after the alert (never "Jsem zpět"): such a trip must end by itself too, checked on a copy of the times.
+        db.txBlocking { update("UPDATE driver_trips SET left_at = left_at - ?", 7 * 60 * 60_000L) }
+        val tripId = b.drivers.single().tripId
+        drivers.tick()
+        assertEquals(1, pushes.size)
+        assertEquals(Drivers.FREE, client.board(s.till).drivers.single().status)
+        db.txBlocking {
+            update("UPDATE driver_trips SET left_at = left_at + ?, back_at = NULL WHERE id = ?", 7 * 60 * 60_000L, tripId)
+            update("UPDATE drivers SET status = ?, trip_id = ?", Drivers.RETURNING, tripId)
+            update("UPDATE driver_orders SET done = FALSE, trip_id = ?", tripId)
+        }
+
         // At the restaurant (where Google put it): the trip ends by itself, the deliveries are done.
         now += 30_000
         p = client.postJson("/rid-api/${s.link}/position", DriverPosition(homeLat + 0.0003, homeLon)).body()

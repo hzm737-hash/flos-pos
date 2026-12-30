@@ -24,6 +24,36 @@ data class Cart(val items: List<CartItem> = emptyList(), val discountPercent: In
 
     val total: Long get() = subtotal - cartDiscount
 
+    /**
+     * What each line really brought in, in the order of [items]: the cart-wide discount is spread over the lines
+     * in proportion, with the rounding remainder on the largest one, so the amounts add up to [total].
+     */
+    val lineTotals: List<Long> get() {
+        val sub = subtotal
+        if (cartDiscount == 0L || sub == 0L) return items.map { it.total }
+        val out = items.map { it.total - Math.round(cartDiscount * it.total.toDouble() / sub) }.toMutableList()
+        val diff = total - out.sum()
+        if (diff != 0L) out.indices.maxBy { Math.abs(out[it]) }.let { out[it] += diff }
+        return out
+    }
+
+    /** What is left of this cart when the pieces in [paid] are taken out (a bill paid while it was open here). */
+    fun without(paid: Cart): Cart {
+        val taken = paid.items.map { it.quantity }.toMutableList()
+        val rest = items.mapNotNull { i ->
+            var q = i.quantity
+            paid.items.forEachIndexed { k, p ->
+                if (p.productId == i.productId && p.name == i.name && p.unitPrice == i.unitPrice && p.discountPercent == i.discountPercent) {
+                    val t = minOf(q, taken[k])
+                    q = Qty.norm(q - t)
+                    taken[k] = Qty.norm(taken[k] - t)
+                }
+            }
+            if (q >= Qty.MIN) i.copy(quantity = q) else null
+        }
+        return if (rest.isEmpty()) Cart() else copy(items = rest)
+    }
+
     val itemCount: Double get() = Qty.norm(items.sumOf { it.quantity })
 
     fun isEmpty() = items.isEmpty()

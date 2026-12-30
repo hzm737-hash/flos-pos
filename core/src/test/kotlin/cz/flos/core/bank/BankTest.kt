@@ -165,4 +165,24 @@ class BankTest {
         val p = BankEmailParser.parse("imap:777:11", Mime.parse(mails[0].raw).subject, Mime.parse(mails[0].raw).text)!!
         assertEquals(25000L, p.amount)
     }
+
+    /** More mails than one check reads: the oldest first, so the rest is still "new" next time and no payment is skipped. */
+    @Test fun imapClientReadsOldestFirstWhenManyCame() {
+        fun uidsRead(afterUid: Long): List<Long> {
+            val mail = "Subject: x\r\n\r\nCastka: 1,00 CZK\r\n".toByteArray()
+            var script = ("* OK ready\r\nF001 OK\r\n* OK [UIDVALIDITY 7] ok\r\nF002 OK\r\n" +
+                "* SEARCH 11 12 13 14\r\nF003 OK\r\n").toByteArray()
+            for (n in 4..5) script += "* 1 FETCH (BODY[] {${mail.size}}\r\n".toByteArray() + mail + ")\r\nF00$n OK\r\n".toByteArray()
+            script += "* BYE\r\nF006 OK\r\n".toByteArray()
+            val socket = object : Socket() {
+                override fun isConnected() = true
+                override fun getInputStream(): InputStream = ByteArrayInputStream(script)
+                override fun getOutputStream(): OutputStream = ByteArrayOutputStream()
+            }
+            return ImapClient(ImapAccount("imap.example.cz", user = "a", password = "b"), socketFactory = { socket })
+                .fetchNew(afterUid = afterUid, max = 2).map { it.uid }
+        }
+        assertEquals(listOf(11L, 12L), uidsRead(afterUid = 10))
+        assertEquals(listOf(13L, 14L), uidsRead(afterUid = 0))
+    }
 }

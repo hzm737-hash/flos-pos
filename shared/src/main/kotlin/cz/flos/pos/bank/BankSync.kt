@@ -70,6 +70,7 @@ class BankSync(
 
     suspend fun check(): BankCheck = lock.withLock {
         val s = settings.state.value
+        readPosition = null
         val incoming = withContext(Dispatchers.IO) {
             when (s.bankSource) {
                 BankSource.OFF -> emptyList()
@@ -83,8 +84,14 @@ class BankSync(
                 BankSource.CSOB -> readCsob(s)
             }
         }
-        process(incoming)
+        process(incoming).also {
+            // Only now, with the payments stored: after an error the same e-mails or files are read again.
+            readPosition?.invoke()
+        }
     }
+
+    /** Remembers how far the bank was read; run once the payments read are stored. */
+    private var readPosition: (() -> Unit)? = null
 
     /**
      * New avíza (and statements) from ČSOB Business Connector since the last complete check. The
@@ -114,7 +121,7 @@ class BankSync(
                 else -> {} // F: the bank could not prepare the file; it will not come.
             }
         }
-        if (complete && list.queryTimestamp.isNotBlank()) settings.saveCsobPosition(contract, list.queryTimestamp)
+        if (complete && list.queryTimestamp.isNotBlank()) readPosition = { settings.saveCsobPosition(contract, list.queryTimestamp) }
         return payments
     }
 
@@ -223,8 +230,10 @@ class BankSync(
             val owner = vs?.let { ownerOf(it) }
             when (val r = PaymentMatcher.match(p, waiting.map { it.expected() }) { owner != null }) {
                 // Money for a known bill that no longer waits (closed by hand, already paid): kept with that bill,
-                // so it shows which bill it was, and never confirms another receipt with the same amount.
-                MatchResult.NoMatch -> if (owner != null && waiting.none { PaymentMatcher.normalizeVs(it.variableSymbol) == vs })
+                // so it shows which bill it was, and never confirms another receipt with the same amount. A bill still
+                // open (too little came for it) or cancelled: nobody has that money accounted for, so it stays
+                // among the unmatched payments and the staff are told.
+                MatchResult.NoMatch -> if (owner != null && owner.isPaid && !owner.cancelled && waiting.none { PaymentMatcher.normalizeVs(it.variableSymbol) == vs })
                     bank.update(p.toEntity().copy(id = id, saleId = owner.id, status = BankPaymentStatus.MATCHED.name))
                 else unmatched++
                 else -> {
@@ -308,7 +317,8 @@ class BankSync(
         var mails = client.fetchNew(lastUid)
         if (validity != 0L && client.uidValidity != validity && lastUid > 0) mails = client.fetchNew(0)
         val maxUid = mails.maxOfOrNull { it.uid } ?: if (client.uidValidity == validity) lastUid else 0
-        settings.saveImapPosition(account, client.uidValidity, maxUid)
+        val validityNow = client.uidValidity
+        readPosition = { settings.saveImapPosition(account, validityNow, maxUid) }
         return mails.flatMap { m -> paymentsInMail("imap:${client.uidValidity}:${m.uid}", m.raw) }
     }
 
