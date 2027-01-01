@@ -39,6 +39,10 @@ data class BankCheck(
      * now closes each with a receipt and EET, with the amount paid.
      */
     val paidOrders: List<Pair<cz.flos.pos.data.SaleWithItems, Long>> = emptyList(),
+    /** The bank is still preparing a file with payments: worth asking again in a minute. */
+    val pending: Boolean = false,
+    /** Files from the bank that could not be downloaded or read in this check. */
+    val unreadable: Int = 0,
 )
 
 /**
@@ -70,6 +74,9 @@ class BankSync(
 
     suspend fun check(): BankCheck = lock.withLock {
         val s = settings.state.value
+        readPosition = null
+        pendingFiles = false
+        unreadableFiles = 0
         val incoming = withContext(Dispatchers.IO) {
             when (s.bankSource) {
                 BankSource.OFF -> emptyList()
@@ -83,11 +90,23 @@ class BankSync(
                 BankSource.CSOB -> readCsob(s)
             }
         }
-        process(incoming)
+        process(incoming).also {
+            // Only now, with the payments stored: after an error the same e-mails or files are read again.
+            readPosition?.invoke()
+        }.copy(pending = pendingFiles, unreadable = unreadableFiles)
     }
 
+    private var pendingFiles = false
+    private var unreadableFiles = 0
+    /** ČSOB files already read and stored since the app started; each check looks back three days and skips these. */
+    private val csobFilesRead = mutableSetOf<String>()
+
+    /** Remembers how far the bank was read; run once the payments read are stored. */
+    private var readPosition: (() -> Unit)? = null
+
     /**
-     * New avíza (and statements) from ČSOB Business Connector since the last complete check. The
+     * New avíza (and statements) from ČSOB Business Connector since the last complete check, and always the
+     * last three days again: a file the bank finished late may carry an earlier time than that check. The
      * position moves on only when every file was read, so nothing is lost after an error or while the
      * bank is still preparing a file; a payment read twice is skipped by its id.
      */
@@ -98,7 +117,8 @@ class BankSync(
         val client = csobClient()
         lastCsobCall = now
         noteCsobCall(now)
-        val since = settings.csobPosition(contract) ?: CsobBc.startTimestamp()
+        val lookBack = CsobBc.startTimestamp()
+        val since = settings.csobPosition(contract)?.let { CsobBc.earlier(it, lookBack) } ?: lookBack
         val list = try {
             client.list(contract, since, appGuid = settings.csobAppGuid())
         } catch (e: CsobBc.BcException) {
@@ -107,14 +127,21 @@ class BankSync(
         }
         var complete = true
         val payments = mutableListOf<IncomingPayment>()
+        val read = mutableListOf<String>()
         for (f in list.files) {
+            val key = "${f.filename}|${f.created}|${f.size}"
             when {
-                f.status == "D" && f.url != null -> runCatching { payments += CsobBc.paymentsIn(f, client.download(f.url!!)) }.onFailure { complete = false }
-                f.status == "R" -> complete = false
+                f.status == "D" && f.url != null -> if (key !in csobFilesRead) runCatching { CsobBc.read(f, client.download(f.url!!)) }
+                    .onSuccess { found -> read += key; if (found == null) unreadableFiles++ else payments += found }
+                    .onFailure { complete = false; unreadableFiles++ }
+                f.status == "R" -> { complete = false; pendingFiles = true }
                 else -> {} // F: the bank could not prepare the file; it will not come.
             }
         }
-        if (complete && list.queryTimestamp.isNotBlank()) settings.saveCsobPosition(contract, list.queryTimestamp)
+        readPosition = {
+            csobFilesRead += read
+            if (complete && list.queryTimestamp.isNotBlank()) settings.saveCsobPosition(contract, list.queryTimestamp)
+        }
         return payments
     }
 
@@ -155,6 +182,12 @@ class BankSync(
         val underpaid = mutableListOf<SaleEntity>()
         val tips = mutableListOf<Pair<SaleEntity, Long>>()
         val paidOrders = mutableListOf<Pair<cz.flos.pos.data.SaleWithItems, Long>>()
+        // Paired before, but the bill is still open (the app was closed or failed in between): closed now.
+        for (e in bank.matchedWithOpenBill()) {
+            val order = sales.get(e.saleId ?: continue) ?: continue
+            if (order.sale.isOpen && e.currency.equals("CZK", true) && e.amount >= order.sale.total && paidOrders.none { it.first.sale.id == order.sale.id })
+                paidOrders += order to e.amount
+        }
         val since = System.currentTimeMillis() - 24 * 3_600_000L
         for (e in bank.unmatchedSince(since)) {
             val p = IncomingPayment(e.sourceId, e.amount, variableSymbol = e.variableSymbol, at = e.bookedAt, counterAccount = e.counterAccount,
@@ -206,10 +239,18 @@ class BankSync(
         val underpaid = again.underpaid.toMutableList()
         val tips = again.tips.toMutableList()
         val paidOrders = again.paidOrders.toMutableList()
-        for (p in incoming) {
+        for (read in incoming) {
+            var p = read
             if (reportedElsewhere(p)) continue
-            val id = bank.insert(p.toEntity())
-            if (id < 0) continue // read before
+            var id = bank.insert(p.toEntity())
+            if (id < 0) {
+                // Read before, or another payment for which the bank used the same reference again.
+                val before = bank.bySource(p.sourceId)
+                if (before == null || !isOther(before, p)) continue
+                p = p.copy(sourceId = "${p.sourceId}|${p.amount}|${PaymentMatcher.normalizeVs(p.variableSymbol).orEmpty()}")
+                id = bank.insert(p.toEntity())
+                if (id < 0) continue
+            }
             added++
             // A web order not closed yet, paid with the QR code on its ticket (driver still on the way).
             val vs = PaymentMatcher.variableSymbolOf(p)
@@ -223,8 +264,10 @@ class BankSync(
             val owner = vs?.let { ownerOf(it) }
             when (val r = PaymentMatcher.match(p, waiting.map { it.expected() }) { owner != null }) {
                 // Money for a known bill that no longer waits (closed by hand, already paid): kept with that bill,
-                // so it shows which bill it was, and never confirms another receipt with the same amount.
-                MatchResult.NoMatch -> if (owner != null && waiting.none { PaymentMatcher.normalizeVs(it.variableSymbol) == vs })
+                // so it shows which bill it was, and never confirms another receipt with the same amount. A bill still
+                // open (too little came for it) or cancelled: nobody has that money accounted for, so it stays
+                // among the unmatched payments and the staff are told.
+                MatchResult.NoMatch -> if (owner != null && owner.isPaid && !owner.cancelled && waiting.none { PaymentMatcher.normalizeVs(it.variableSymbol) == vs })
                     bank.update(p.toEntity().copy(id = id, saleId = owner.id, status = BankPaymentStatus.MATCHED.name))
                 else unmatched++
                 else -> {
@@ -237,6 +280,13 @@ class BankSync(
             }
         }
         return BankCheck(added, confirmed, underpaid, unmatched, tips, paidOrders)
+    }
+
+    /** Same id, but certainly a different payment: another amount, or another variable symbol. */
+    private fun isOther(a: BankPaymentEntity, b: IncomingPayment): Boolean {
+        if (a.amount != b.amount) return true
+        val x = PaymentMatcher.normalizeVs(a.variableSymbol); val y = PaymentMatcher.normalizeVs(b.variableSymbol)
+        return x != null && y != null && x != y
     }
 
     /**
@@ -265,6 +315,9 @@ class BankSync(
         result
     }
 
+    /** Hides every payment without a bill read more than [days] days ago. Nothing is deleted. Returns how many. */
+    suspend fun ignoreOlderThan(days: Int): Int = lock.withLock { bank.ignoreOlder(System.currentTimeMillis() - days * 86_400_000L) }
+
     suspend fun ignore(payment: BankPaymentEntity) = bank.update(payment.copy(status = BankPaymentStatus.IGNORED.name))
 
     /** Confirms a receipt by hand (the money is seen in internet banking); [amount] above the total is a tip. */
@@ -281,7 +334,7 @@ class BankSync(
             is MatchResult.Underpaid -> sale.copy(bankStatus = TransferStatus.UNDERPAID.name, bankPaid = r.paid)
             MatchResult.NoMatch -> sale
         }
-        sales.update(updated)
+        sales.update(updated.copy(uploaded = false))
         return updated to (updated.tip - sale.tip).coerceAtLeast(0)
     }
 
@@ -290,7 +343,7 @@ class BankSync(
 
     private fun SaleEntity.expected() =
         if (isForeign) ExpectedPayment(id, variableSymbol, payAmount!!, bankPaid, payCurrency!!, eurRate, createdAt = createdAt)
-        else ExpectedPayment(id, variableSymbol, transferDue, bankPaid, createdAt = createdAt)
+        else ExpectedPayment(id, variableSymbol, transferDue, bankPaid, createdAt = createdAt, tip = tip)
 
     private fun IncomingPayment.toEntity() = BankPaymentEntity(
         sourceId = sourceId, readAt = System.currentTimeMillis(), bookedAt = at, amount = amount, variableSymbol = variableSymbol,
@@ -308,7 +361,8 @@ class BankSync(
         var mails = client.fetchNew(lastUid)
         if (validity != 0L && client.uidValidity != validity && lastUid > 0) mails = client.fetchNew(0)
         val maxUid = mails.maxOfOrNull { it.uid } ?: if (client.uidValidity == validity) lastUid else 0
-        settings.saveImapPosition(account, client.uidValidity, maxUid)
+        val validityNow = client.uidValidity
+        readPosition = { settings.saveImapPosition(account, validityNow, maxUid) }
         return mails.flatMap { m -> paymentsInMail("imap:${client.uidValidity}:${m.uid}", m.raw) }
     }
 

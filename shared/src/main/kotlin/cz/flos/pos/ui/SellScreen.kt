@@ -162,16 +162,19 @@ fun SellScreen(vm: PosViewModel) {
         }
     }
 
+    // "Zpět" in the print question: on a phone the cart with the reopened bill is shown.
+    androidx.compose.runtime.LaunchedEffect(Unit) { vm.openSale.collect { showCartOnPhone = true } }
+
     if (paying) {
         val order by vm.editingOrder.collectAsState()
         PaymentDialog(
             vm, cart.total,
             title = order?.orderNumber?.let { tr("Objednávka č. %d", it) } ?: tr("Platba"),
             onDismiss = { paying = false },
-            onMixed = { parts, given -> vm.checkoutMixed(parts, given) { paying = false; showCartOnPhone = false } },
+            onMixed = { parts, given, print -> vm.checkoutMixed(parts, given, print) { paying = false; showCartOnPhone = false } },
             onPark = { kind -> vm.parkBill(kind); paying = false; showCartOnPhone = false },
-        ) { method, given ->
-            vm.checkout(method, given) { paying = false; showCartOnPhone = false }
+        ) { p ->
+            vm.checkout(p.method, p.given, p.tip, p.print) { paying = false; showCartOnPhone = false }
         }
     }
     if (parking) {
@@ -191,8 +194,8 @@ fun SellScreen(vm: PosViewModel) {
             cart.items.mapIndexedNotNull { i, item -> (selection[i] ?: 0.0).takeIf { it >= Qty.MIN }?.let { item.copy(quantity = it.coerceAtMost(item.quantity)) } },
             cart.discountPercent,
         )
-        PaymentDialog(vm, part.total, title = tr("Platba části účtu"), onDismiss = { partToPay = null }) { method, given ->
-            vm.payPart(selection, method, given) { partToPay = null }
+        PaymentDialog(vm, part.total, title = tr("Platba části účtu"), onDismiss = { partToPay = null }) { p ->
+            vm.payPart(selection, p.method, p.given, p.tip, p.print) { partToPay = null }
         }
     }
 }
@@ -331,6 +334,7 @@ private fun ProductGrid(vm: PosViewModel, modifier: Modifier = Modifier) {
                 Modifier.weight(1f, fill = false).horizontalScroll(rememberScrollState()).padding(start = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
             ) {
+                AsideButton(vm)
                 // Half portion: switch on, then tap the product; it is added as 0,5.
                 val half by vm.halfPortion.collectAsState()
                 FilterChip(
@@ -608,7 +612,6 @@ private fun SmallAction(
 @Composable
 private fun OpenOrderDialog(initialNote: String, table: String?, onDismiss: () -> Unit, onSave: (String, Boolean) -> Unit) {
     var note by remember { mutableStateOf(initialNote) }
-    var print by remember { mutableStateOf(true) }
     AlertDialog(
         onDismissRequest = onDismiss,
         icon = { Icon(Icons.Rounded.DeliveryDining, null) },
@@ -624,14 +627,10 @@ private fun OpenOrderDialog(initialNote: String, table: String?, onDismiss: () -
                     label = { Text(tr("Poznámka (adresa, zákazník, stůl)")) },
                     modifier = Modifier.fillMaxWidth(), minLines = 2,
                 )
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { print = !print }) {
-                    Checkbox(checked = print, onCheckedChange = { print = it })
-                    Text(tr("Vytisknout objednávku (pro řidiče / kuchyň)"))
-                }
+                Text(tr("Vytisknout objednávku (pro řidiče / kuchyň)") + "?", style = MaterialTheme.typography.titleSmall)
             }
         },
-        confirmButton = { Button(onClick = { onSave(note, print) }) { Text(tr("Uložit")) } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(tr("Zrušit")) } },
+        confirmButton = { PrintButtons(onPrint = { onSave(note, true) }, onSkip = { onSave(note, false) }, onBack = onDismiss) },
     )
 }
 

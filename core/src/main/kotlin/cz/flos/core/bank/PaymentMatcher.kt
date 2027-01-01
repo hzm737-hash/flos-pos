@@ -16,6 +16,8 @@ data class ExpectedPayment(
     val czkPerEur: Double? = null,
     /** When the receipt was made (epoch ms); 0 = unknown. Decides between receipts with the same total. */
     val createdAt: Long = 0,
+    /** Tip typed in when paying: it is part of the QR code, so exactly total + tip is expected too. */
+    val tip: Long = 0,
 )
 
 sealed interface MatchResult {
@@ -37,7 +39,7 @@ sealed interface MatchResult {
  * 1. The variable symbol decides. It is taken from the payment's VS field or, for payments from
  *    abroad where there is no such field, from the message ("/VS/2026000012" or "VS 2026000012").
  *    A symbol that belongs to a known bill which no longer waits (closed by hand before the money came,
- *    already paid) is never given to another receipt by its amount: see [known].
+ *    already paid) is never given to another receipt by its amount: see [known], [isTillSymbol].
  * 2. Without a usable symbol, a payment of exactly the receipt total is accepted. When several
  *    waiting receipts have that total, the oldest one made before the payment gets it (the next
  *    payment of the same amount then goes to the next one), so nobody has to pair it by hand.
@@ -62,15 +64,23 @@ object PaymentMatcher {
         // Several waiting receipts can carry the same symbol (receipts made before each bill had its own);
         // the one that still waits for exactly this amount gets it, otherwise the first one.
         val sameVs = vs?.let { v -> waiting.filter { normalizeVs(it.variableSymbol) == v } }.orEmpty()
-        val byVs = sameVs.firstOrNull { valueIn(payment, it) == it.total - it.alreadyPaid } ?: sameVs.firstOrNull()
-        if (byVs == null && vs != null && known(vs)) return MatchResult.NoMatch
+        val byVs = sameVs.firstOrNull { valueIn(payment, it) in setOf(it.total - it.alreadyPaid, it.total + it.tip - it.alreadyPaid) } ?: sameVs.firstOrNull()
+        if (byVs == null && vs != null && (known(vs) || isTillSymbol(vs))) return MatchResult.NoMatch
         val target = byVs ?: byAmount(payment, waiting) ?: return MatchResult.NoMatch
         val value = valueIn(payment, target) ?: return MatchResult.NoMatch
         return settle(target, value)
     }
 
+    /**
+     * A symbol the till itself gives out (year and six digits: receipt, parking, QR on the screen). When no waiting receipt
+     * has it, its bill was paid another way or deleted; the money must not confirm somebody else's receipt of the same total.
+     */
+    fun isTillSymbol(vs: String): Boolean = tillSymbol.matches(vs)
+
+    private val tillSymbol = Regex("""20\d{8}""")
+
     private fun byAmount(payment: IncomingPayment, waiting: List<ExpectedPayment>): ExpectedPayment? {
-        val same = waiting.filter { it.alreadyPaid == 0L && valueIn(payment, it) == it.total }
+        val same = waiting.filter { it.alreadyPaid == 0L && valueIn(payment, it) == it.total + it.tip }.ifEmpty { waiting.filter { it.alreadyPaid == 0L && valueIn(payment, it) == it.total } }
         if (same.size <= 1) return same.singleOrNull()
         // A receipt made after the money arrived cannot be what it paid for (a little slack for clocks).
         val before = payment.at?.let { at -> same.filter { it.createdAt == 0L || it.createdAt <= at + 10 * 60_000L } } ?: same

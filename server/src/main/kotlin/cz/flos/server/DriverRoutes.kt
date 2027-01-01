@@ -348,19 +348,19 @@ class DriverService(
 
     /** Sends the "back in a few minutes" alerts that are due, ends forgotten trips and deletes old positions. */
     fun tick() {
-        data class Open(val id: Long, val orgId: Long, val driverId: Long, val etaAt: Long?, val leftAt: Long, val name: String)
+        data class Open(val id: Long, val orgId: Long, val driverId: Long, val etaAt: Long?, val leftAt: Long, val name: String, val alerted: Boolean)
         data class Alert(val orgId: Long, val driverId: Long, val title: String, val business: String)
         val now = clock()
         val due = db.txBlocking {
-            val open = query("SELECT t.id, t.org_id, t.driver_id, t.eta_at, t.left_at, d.name FROM driver_trips t JOIN drivers d ON d.id = t.driver_id " +
-                "WHERE t.back_at IS NULL AND t.alerted_at IS NULL") { r ->
-                Open(r.getLong(1), r.getLong(2), r.getLong(3), r.longOrNull("eta_at"), r.getLong(5), r.getString(6))
+            val open = query("SELECT t.id, t.org_id, t.driver_id, t.eta_at, t.left_at, d.name, t.alerted_at FROM driver_trips t JOIN drivers d ON d.id = t.driver_id " +
+                "WHERE t.back_at IS NULL") { r ->
+                Open(r.getLong(1), r.getLong(2), r.getLong(3), r.longOrNull("eta_at"), r.getLong(5), r.getString(6), r.longOrNull("alerted_at") != null)
             }
             val alerts = mutableListOf<Alert>()
             for (t in open) {
                 if (now - t.leftAt > TRIP_MAX_MS) { finishTrip(t.driverId, now); continue }
                 val s = settings(t.orgId).dto
-                if (!s.enabled || !Drivers.alertDue(t.etaAt, now, s.alertMinutes, alerted = false)) continue
+                if (!s.enabled || !Drivers.alertDue(t.etaAt, now, s.alertMinutes, t.alerted)) continue
                 if (update("UPDATE driver_trips SET alerted_at = ? WHERE id = ? AND alerted_at IS NULL", now, t.id) == 0) continue
                 val business = queryOne("SELECT name FROM orgs WHERE id = ?", t.orgId) { it.getString(1) }.orEmpty()
                 alerts += Alert(t.orgId, t.driverId, Drivers.backText(t.name, Drivers.minutesLeft(t.etaAt!!, now)), business)

@@ -91,6 +91,8 @@ data class AppSettings(
     val boDeletedCategories: String = "",
     /** Staff with their PIN hashes from the back office, as JSON. */
     val boStaff: String = "",
+    /** Receipts sent by older versions were corrected once in the back office (day of the bill, storno). */
+    val boSalesRefreshed: Boolean = false,
     val boLastSync: Long = 0,
 
     // ---- Customers ----
@@ -398,6 +400,7 @@ class SettingsStore(private val prefs: KeyValueStore) {
             boCatalogSince = prefs.get("boCatalogSince")?.toLongOrNull() ?: d.boCatalogSince,
             boDeletedCategories = str("boDeletedCategories", d.boDeletedCategories),
             boStaff = str("boStaff", d.boStaff),
+            boSalesRefreshed = bool("boSalesRefreshed", d.boSalesRefreshed),
             boLastSync = prefs.get("boLastSync")?.toLongOrNull() ?: d.boLastSync,
             loyaltyCrownsPerPoint = int("loyaltyCrownsPerPoint", d.loyaltyCrownsPerPoint),
             customerDisplay = bool("customerDisplay", d.customerDisplay),
@@ -611,6 +614,7 @@ class SettingsStore(private val prefs: KeyValueStore) {
                 "boCatalogSince" to s.boCatalogSince.toString(),
                 "boDeletedCategories" to s.boDeletedCategories,
                 "boStaff" to s.boStaff,
+                "boSalesRefreshed" to s.boSalesRefreshed.toString(),
                 "boLastSync" to s.boLastSync.toString(),
                 "loyaltyCrownsPerPoint" to s.loyaltyCrownsPerPoint.toString(),
                 "customerDisplay" to s.customerDisplay.toString(),
@@ -731,6 +735,11 @@ class SettingsStore(private val prefs: KeyValueStore) {
     fun csobPosition(contract: String): String? = prefs.get("csobTs_$contract")?.takeIf { it.isNotBlank() }
 
     fun saveCsobPosition(contract: String, timestamp: String) = prefs.put(mapOf("csobTs_$contract" to timestamp))
+
+    /** Orders started and left unfinished ("Rozpracované"), as JSON; kept through a restart. */
+    var asideCarts: String
+        get() = prefs.get("asideCarts").orEmpty()
+        set(v) = prefs.put(mapOf("asideCarts" to v))
 
     private fun nextIn(key: String): Int = int(key, 0) + 1
 

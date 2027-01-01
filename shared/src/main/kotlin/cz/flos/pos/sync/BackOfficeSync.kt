@@ -222,8 +222,29 @@ class BackOfficeSync(
         val recent = System.currentTimeMillis() - 3 * 86_400_000L
         val list = sales.toUpload(recent)
         if (list.isEmpty()) return 0
+        val payload = payload(list)
+        val result = withContext(Dispatchers.IO) { c.uploadSales(payload) }
+        sales.markUploaded(list.map { it.sale.id })
+        if (result.openedAt && !settings.state.value.boSalesRefreshed) refreshSent(c)
+        return list.size
+    }
+
+    /** Once, when the back office learns to count by the day of the bill: corrects what older versions sent (also stornos that never arrived). */
+    private suspend fun refreshSent(c: BackOfficeClient) {
+        var after = 0L
+        while (true) {
+            val page = sales.uploadedAfter(after)
+            if (page.isEmpty()) break
+            val payload = payload(page)
+            withContext(Dispatchers.IO) { c.uploadSales(payload, refresh = true) }
+            after = page.last().sale.id
+        }
+        settings.update { it.copy(boSalesRefreshed = true) }
+    }
+
+    private suspend fun payload(list: List<cz.flos.pos.data.SaleWithItems>): List<BoSale> {
         val remoteIds = catalog.allProducts().associate { it.id to it.remoteId }
-        val payload = list.map { sw ->
+        return list.map { sw ->
             val record = eet.forSale(sw.sale.id).firstOrNull { !it.storno }
             BoSale(
                 number = sw.sale.number, createdAt = sw.sale.createdAt, total = sw.sale.total, received = sw.sale.received,
@@ -231,11 +252,9 @@ class BackOfficeSync(
                 cancelled = sw.sale.cancelled, stornoNumber = sw.sale.stornoNumber, eetStatus = record?.status?.name, eetPok = record?.pok,
                 items = sw.items.map { BoSaleItem(remoteIds[it.productId], it.name, it.unitPrice, it.vatPercent, it.quantity, it.discountPercent) },
                 paymentParts = sw.sale.paymentParts, bankStatus = sw.sale.bankStatus,
+                openedAt = sw.sale.openedAt,
             )
         }
-        withContext(Dispatchers.IO) { c.uploadSales(payload) }
-        sales.markUploaded(list.map { it.sale.id })
-        return list.size
     }
 
     /** Staff member whose PIN this is, checked against the hashes from the back office (works offline). */

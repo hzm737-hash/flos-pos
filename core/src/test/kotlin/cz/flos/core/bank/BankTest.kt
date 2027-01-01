@@ -72,6 +72,12 @@ class BankTest {
         assertEquals(MatchResult.Paid(9, 33500, 0), PaymentMatcher.match(IncomingPayment("u", 33500, "12345"), waiting) { it in known })
     }
 
+    @Test fun tillSymbolOfABillPaidAnotherWayNeverConfirmsAnotherReceipt() {
+        // Q-0007 was paid by card (its receipt keeps no symbol); the guest's QR payment comes too.
+        val waiting = listOf(ExpectedPayment(9, "2026800044", 33500))
+        assertEquals(MatchResult.NoMatch, PaymentMatcher.match(IncomingPayment("q", 33500, "2026900007"), waiting))
+    }
+
     @Test fun underpaidThenToppedUp() {
         val first = PaymentMatcher.match(IncomingPayment("a", 20000, "5"), listOf(ExpectedPayment(7, "5", 25000)))
         assertEquals(MatchResult.Underpaid(7, 20000, 5000), first)
@@ -164,5 +170,25 @@ class BankTest {
         assertTrue(commands, commands.contains("BODY.PEEK[]"))
         val p = BankEmailParser.parse("imap:777:11", Mime.parse(mails[0].raw).subject, Mime.parse(mails[0].raw).text)!!
         assertEquals(25000L, p.amount)
+    }
+
+    /** More mails than one check reads: the oldest first, so the rest is still "new" next time and no payment is skipped. */
+    @Test fun imapClientReadsOldestFirstWhenManyCame() {
+        fun uidsRead(afterUid: Long): List<Long> {
+            val mail = "Subject: x\r\n\r\nCastka: 1,00 CZK\r\n".toByteArray()
+            var script = ("* OK ready\r\nF001 OK\r\n* OK [UIDVALIDITY 7] ok\r\nF002 OK\r\n" +
+                "* SEARCH 11 12 13 14\r\nF003 OK\r\n").toByteArray()
+            for (n in 4..5) script += "* 1 FETCH (BODY[] {${mail.size}}\r\n".toByteArray() + mail + ")\r\nF00$n OK\r\n".toByteArray()
+            script += "* BYE\r\nF006 OK\r\n".toByteArray()
+            val socket = object : Socket() {
+                override fun isConnected() = true
+                override fun getInputStream(): InputStream = ByteArrayInputStream(script)
+                override fun getOutputStream(): OutputStream = ByteArrayOutputStream()
+            }
+            return ImapClient(ImapAccount("imap.example.cz", user = "a", password = "b"), socketFactory = { socket })
+                .fetchNew(afterUid = afterUid, max = 2).map { it.uid }
+        }
+        assertEquals(listOf(11L, 12L), uidsRead(afterUid = 10))
+        assertEquals(listOf(13L, 14L), uidsRead(afterUid = 0))
     }
 }

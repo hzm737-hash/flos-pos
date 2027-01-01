@@ -160,7 +160,6 @@ private fun NewDocumentDialog(vm: PosViewModel, kind: DocumentKind, onDismiss: (
     }
     var dayText by remember { mutableStateOf(default.format(DAY)) }
     var note by remember { mutableStateOf("") }
-    var print by remember { mutableStateOf(true) }
     val day = parseDay(dayText)
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -180,14 +179,12 @@ private fun NewDocumentDialog(vm: PosViewModel, kind: DocumentKind, onDismiss: (
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                 OutlinedTextField(value = note, onValueChange = { note = it }, label = { Text(tr("Poznámka (adresa, kontakt, podrobnosti)")) },
                     minLines = 2, modifier = Modifier.fillMaxWidth())
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = print, onCheckedChange = { print = it })
-                    Text(tr("Vytisknout"))
-                }
             }
         },
-        confirmButton = { Button(onClick = { onSave(note, day, print) }) { Text(tr("Uložit")) } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(tr("Zrušit")) } },
+        confirmButton = {
+            PrintButtons(onPrint = { onSave(note, day, true) }, onSkip = { onSave(note, day, false) }, onBack = onDismiss,
+                printLabel = tr("Uložit a tisknout"), skipLabel = tr("Uložit bez tisku"))
+        },
     )
 }
 

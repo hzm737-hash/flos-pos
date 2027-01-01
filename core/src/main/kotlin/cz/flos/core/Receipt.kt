@@ -101,12 +101,14 @@ data class Receipt(
     val parts: List<PaymentPart> = emptyList(),
     /** Quote valid until, pro forma due date, or the date of a customer order. */
     val validUntil: java.time.LocalDate? = null,
+    /** Tip given when paying; on the receipt as a line of its own, outside the total and VAT. */
+    val tip: Long = 0,
 ) {
     val total: Long get() = cart.total
     /** Amount actually due in cash, rounded to whole crowns. */
     val cashDue: Long get() = if (payment == PaymentMethod.CASH && parts.size <= 1) Money.roundToCrowns(total) else total
     val rounding: Long get() = cashDue - total
-    val change: Long? get() = cashGiven?.let { it - cashDue }
+    val change: Long? get() = cashGiven?.let { it - cashDue - tip }
 }
 
 enum class DocumentKind {
@@ -276,6 +278,7 @@ class ReceiptLayout(val width: Int) {
                 add(ReceiptBlock.Line(twoCol("Vráceno", Money.format((r.cashGiven - cashPart).coerceAtLeast(0)))))
             }
         } else add(ReceiptBlock.Line(twoCol("Platba", r.payment.label)))
+        if (r.tip > 0) add(ReceiptBlock.Line(twoCol("Spropitné", Money.format(r.tip))))
         if (r.parts.size <= 1 && r.payment == PaymentMethod.CASH && r.cashGiven != null) {
             add(ReceiptBlock.Line(twoCol("Přijato", Money.format(r.cashGiven))))
             add(ReceiptBlock.Line(twoCol("Vráceno", Money.format(r.change ?: 0))))

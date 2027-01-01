@@ -25,13 +25,21 @@ class BankPollPolicyTest {
         assertEquals(min, BankPollPolicy.intervalMs(Source.FIO, now, now - 5 * min, null))
     }
 
-    @Test fun waitingReceiptSlowsDownAndStops() {
+    @Test fun waitingReceiptSlowsDownButNeverToAnHour() {
         assertEquals(30_000L, BankPollPolicy.intervalMs(Source.FIO, now, null, now - 2 * min))
         assertEquals(30_000L, BankPollPolicy.intervalMs(Source.CSOB, now, null, now - 2 * min))
         assertEquals(min, BankPollPolicy.intervalMs(Source.FIO, now, null, now - 10 * min))
         assertEquals(2 * min, BankPollPolicy.intervalMs(Source.FIO, now, null, now - 20 * min))
         assertEquals(5 * min, BankPollPolicy.intervalMs(Source.FIO, now, null, now - 60 * min))
-        assertEquals(BankPollPolicy.IDLE_MS, BankPollPolicy.intervalMs(Source.FIO, now, null, now - 3 * 60 * min))
+        assertEquals(10 * min, BankPollPolicy.intervalMs(Source.FIO, now, null, now - 3 * 60 * min))
+        // Parked on one day, paid on the next.
+        assertEquals(5 * min, BankPollPolicy.intervalMs(Source.CSOB, now, null, now - 26 * 60 * min))
+    }
+
+    @Test fun fileBeingPreparedIsAskedForAfterAMinute() {
+        assertEquals(min, BankPollPolicy.intervalMs(Source.CSOB, now, null, null, filePending = true))
+        assertEquals(min, BankPollPolicy.intervalMs(Source.CSOB, now, null, now - 26 * 60 * min, filePending = true))
+        assertEquals(20_000L, BankPollPolicy.intervalMs(Source.CSOB, now, now - min, null, filePending = true))
     }
 
     @Test fun csobKeepsWithinTheBankLimit() {

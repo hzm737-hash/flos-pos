@@ -57,13 +57,16 @@ import javax.crypto.spec.PBEKeySpec
     val discountPercent: Int = 0, val cancelled: Boolean = false, val stornoNumber: String? = null, val eetStatus: String? = null,
     val eetPok: String? = null, val items: List<BoSaleItem> = emptyList(),
     val paymentParts: String? = null, val bankStatus: String? = null,
+    /** When the bill was opened (parked); null = with the receipt. */
+    val openedAt: Long? = null,
 )
-@Serializable data class BoUploadResult(val accepted: Int = 0, val updated: Int = 0, val serverTime: Long = 0)
+/** [openedAt] = the server keeps the day a bill was opened (an older server does not say it). */
+@Serializable data class BoUploadResult(val accepted: Int = 0, val updated: Int = 0, val serverTime: Long = 0, val openedAt: Boolean = false)
 @Serializable data class BoClock(val userId: Long, val name: String, val action: String, val time: Long)
 
 @Serializable private data class PairRequest(val code: String, val appVersion: String)
 @Serializable private data class PairResponse(val token: String, val config: BoConfig)
-@Serializable private data class SalesUpload(val sales: List<BoSale>)
+@Serializable private data class SalesUpload(val sales: List<BoSale>, val refresh: Boolean = false)
 @Serializable private data class ClockRequest(val pin: String, val time: Long? = null)
 
 class BackOfficeException(message: String, val status: Int = 0) : IOException(message)
@@ -118,8 +121,9 @@ class BackOfficeClient(baseUrl: String, private val token: String? = null, priva
         } catch (e: java.io.IOException) { null } finally { conn.disconnect() }
     }
 
-    fun uploadSales(sales: List<BoSale>): BoUploadResult =
-        request("POST", "/device/sales", json.encodeToString(SalesUpload.serializer(), SalesUpload(sales)), BoUploadResult.serializer())
+    /** [refresh] = only correct receipts the server already has. */
+    fun uploadSales(sales: List<BoSale>, refresh: Boolean = false): BoUploadResult =
+        request("POST", "/device/sales", json.encodeToString(SalesUpload.serializer(), SalesUpload(sales, refresh)), BoUploadResult.serializer())
 
     /** Clocks a staff member in or out with their PIN (attendance). */
     /** Deletes this till's receipts, clock-ins and live picture in the back office, and the company's web and table orders. */

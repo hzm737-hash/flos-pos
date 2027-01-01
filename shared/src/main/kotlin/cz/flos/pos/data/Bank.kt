@@ -55,6 +55,21 @@ interface BankDao {
     @Query("SELECT * FROM bank_payments WHERE status = 'UNMATCHED' AND readAt >= :from ORDER BY readAt")
     suspend fun unmatchedSince(from: Long): List<BankPaymentEntity>
 
+    @Query("SELECT * FROM bank_payments WHERE sourceId = :sourceId")
+    suspend fun bySource(sourceId: String): BankPaymentEntity?
+
+    /** Payments already paired with a bill that is still open: the till stopped before it closed the bill. */
+    @Query("SELECT p.* FROM bank_payments p JOIN sales s ON s.id = p.saleId WHERE p.status = 'MATCHED' AND s.status = 'OPEN' ORDER BY p.readAt")
+    suspend fun matchedWithOpenBill(): List<BankPaymentEntity>
+
+    /** The last payments paired with a bill, newest first. */
+    @Query("SELECT * FROM bank_payments WHERE status = 'MATCHED' ORDER BY readAt DESC, id DESC LIMIT :limit")
+    fun matched(limit: Int = 60): Flow<List<BankPaymentEntity>>
+
+    /** Hides the payments nobody paired that were read before [before]. Returns how many. */
+    @Query("UPDATE bank_payments SET status = 'IGNORED' WHERE status = 'UNMATCHED' AND readAt < :before")
+    suspend fun ignoreOlder(before: Long): Int
+
     @Query("SELECT * FROM bank_payments ORDER BY readAt DESC LIMIT :limit")
     fun recent(limit: Int = 100): Flow<List<BankPaymentEntity>>
 

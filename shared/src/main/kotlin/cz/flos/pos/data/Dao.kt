@@ -108,6 +108,20 @@ interface SalesDao {
     @Query("SELECT * FROM sales WHERE status = 'PAID' AND ((createdAt >= :from AND createdAt < :to) OR (openedAt >= :from AND openedAt < :to)) ORDER BY createdAt")
     suspend fun touching(from: Long, to: Long): List<SaleWithItems>
 
+    /** Receipts cancelled (storno) in [from, to), whenever they were paid: the cash went back on that day. */
+    @Transaction
+    @Query("SELECT * FROM sales WHERE status = 'PAID' AND cancelled = 1 AND cancelledAt >= :from AND cancelledAt < :to")
+    suspend fun cancelledBetween(from: Long, to: Long): List<SaleWithItems>
+
+    /** Paid sales of the bills opened in [from, to), whenever they were paid: the same day as in the day close. */
+    @Transaction
+    @Query("SELECT * FROM sales WHERE status = 'PAID' AND COALESCE(openedAt, createdAt) >= :from AND COALESCE(openedAt, createdAt) < :to ORDER BY createdAt")
+    suspend fun ofDays(from: Long, to: Long): List<SaleWithItems>
+
+    /** When the first receipt in [from]..[to] was paid. */
+    @Query("SELECT MIN(createdAt) FROM sales WHERE status = 'PAID' AND createdAt >= :from AND createdAt <= :to")
+    suspend fun firstPaid(from: Long, to: Long): Long?
+
     /** The bill that carries this QR variable symbol, newest first. */
     @Query("SELECT * FROM sales WHERE variableSymbol = :vs ORDER BY createdAt DESC LIMIT 1")
     suspend fun bySymbol(vs: String): SaleEntity?
@@ -131,9 +145,9 @@ interface SalesDao {
         deleteUnpaidSale(id)
     }
 
-    /** Everything in a period, newest first, for the history screen. Open orders are always included. */
+    /** Every bill opened in a period (the day of the day close), newest first, for the history screen. Open orders are always included. */
     @Transaction
-    @Query("SELECT * FROM sales WHERE (createdAt >= :from AND createdAt < :to) OR status = 'OPEN' ORDER BY createdAt DESC")
+    @Query("SELECT * FROM sales WHERE (COALESCE(openedAt, createdAt) >= :from AND COALESCE(openedAt, createdAt) < :to) OR status = 'OPEN' ORDER BY createdAt DESC")
     fun history(from: Long, to: Long): Flow<List<SaleWithItems>>
 
     @Transaction
@@ -144,8 +158,8 @@ interface SalesDao {
     @Query("SELECT * FROM sales WHERE status = 'OPEN' ORDER BY createdAt")
     suspend fun openOrderList(): List<SaleWithItems>
 
-    /** Parked bills paid or cancelled in [from, to) (createdAt is the moment of payment or cancelling). */
-    @Query("SELECT * FROM sales WHERE parkedNumber IS NOT NULL AND status != 'OPEN' AND createdAt >= :from AND createdAt < :to")
+    /** Bills parked in [from, to) that were paid or cancelled since. */
+    @Query("SELECT * FROM sales WHERE parkedNumber IS NOT NULL AND status != 'OPEN' AND COALESCE(openedAt, createdAt) >= :from AND COALESCE(openedAt, createdAt) < :to")
     suspend fun parkedBetween(from: Long, to: Long): List<SaleEntity>
 
     /** Parked bills cancelled since [from] (createdAt is the moment of cancelling), newest first, for T-Park. */
@@ -180,6 +194,11 @@ interface SalesDao {
     @Query("SELECT * FROM sales WHERE status = 'PAID' AND (uploaded = 0 OR createdAt > :recent) ORDER BY createdAt LIMIT 500")
     suspend fun toUpload(recent: Long): List<SaleWithItems>
 
+    /** Receipts already sent, page by page, for the one-time correction in the back office. */
+    @Transaction
+    @Query("SELECT * FROM sales WHERE status = 'PAID' AND uploaded = 1 AND id > :after ORDER BY id LIMIT 300")
+    suspend fun uploadedAfter(after: Long): List<SaleWithItems>
+
     @Query("UPDATE sales SET uploaded = 1 WHERE id IN (:ids)")
     suspend fun markUploaded(ids: List<Long>)
 
@@ -198,7 +217,7 @@ interface SalesDao {
      */
     @Transaction
     @Query(
-        """SELECT * FROM sales WHERE createdAt >= :from AND createdAt < :to AND (
+        """SELECT * FROM sales WHERE COALESCE(openedAt, createdAt) >= :from AND COALESCE(openedAt, createdAt) < :to AND (
             number LIKE '%' || :text || '%' OR stornoNumber LIKE '%' || :text || '%'
             OR CAST(orderNumber AS TEXT) = :text OR variableSymbol LIKE '%' || :text || '%'
             OR note LIKE '%' || :text || '%' OR cashier LIKE '%' || :text || '%' OR tableName LIKE '%' || :text || '%'

@@ -25,6 +25,13 @@ data class CashMovementEntity(
     /** For CLOSE: the amount the till expected, so the difference can be shown later. */
     val expected: Long? = null,
 ) {
+    /** For CLOSE: the cash left in the drawer for the next shift; kept in the note, so the database stays the same. */
+    val leftForNext: Long get() = if (kind == CashKind.CLOSE.name && note.startsWith(LEFT)) note.removePrefix(LEFT).toLongOrNull() ?: 0L else 0L
+
+    companion object {
+        const val LEFT = "leave:"
+    }
+
     val cashKind: CashKind get() = CashKind.entries.firstOrNull { it.name == kind } ?: CashKind.IN
 }
 
@@ -39,10 +46,6 @@ enum class CashKind(val label: String) {
 interface CashDao {
     @Insert
     suspend fun insert(m: CashMovementEntity): Long
-
-    /** Time of the last shift close, or 0 when no shift was closed yet. */
-    @Query("SELECT COALESCE(MAX(at), 0) FROM cash_movements WHERE kind = 'CLOSE'")
-    fun lastClose(): Flow<Long>
 
     @Query("SELECT * FROM cash_movements WHERE at > :since AND kind != 'CLOSE' ORDER BY at")
     fun since(since: Long): Flow<List<CashMovementEntity>>
@@ -59,8 +62,8 @@ interface CashDao {
     suspend fun between(from: Long, to: Long): List<CashMovementEntity>
 
     /** Change money put in at the start of a shift ("Otevřít směnu"), oldest first. */
-    @Query("SELECT * FROM cash_movements WHERE kind = 'FLOAT' AND at > :since ORDER BY at LIMIT 1")
-    suspend fun firstFloatAfter(since: Long): CashMovementEntity?
+    @Query("SELECT at FROM cash_movements WHERE kind = 'FLOAT' ORDER BY at")
+    suspend fun openings(): List<Long>
 }
 
 /** Cash in the drawer during the current shift. All amounts in haléře. */
@@ -71,9 +74,25 @@ data class CashState(
     val refunds: Long,
     val cashIn: Long,
     val cashOut: Long,
+    /** Someone opened the cash box ("Otevřít pokladnu") after the last close. */
+    val opened: Boolean = false,
+    /** Cash the last close left in the drawer; offered as the change money of the next opening. */
+    val left: Long = 0,
 ) {
     val expected: Long get() = float + sales - refunds + cashIn - cashOut
 
-    /** The cash box is open: change money was put in, or something happened since the last close. */
-    val isOpen: Boolean get() = float > 0 || sales > 0 || refunds > 0 || cashIn > 0 || cashOut > 0
+    /** What lies in the drawer now: while the cash box is closed, also the money the last close left there. */
+    val inDrawer: Long get() = if (opened) expected else expected + left
+
+    /** Open only after someone opened it: a close or a sale never opens a shift by itself. */
+    val isOpen: Boolean get() = opened
+
+    companion object {
+        /** [moves] = everything since [close] (the last one, null = never closed). */
+        fun of(close: CashMovementEntity?, moves: List<CashMovementEntity>, sales: Long, refunds: Long): CashState {
+            fun sum(k: CashKind) = moves.filter { it.cashKind == k }.sumOf { it.amount }
+            return CashState(close?.at ?: 0L, sum(CashKind.FLOAT), sales, refunds, sum(CashKind.IN), sum(CashKind.OUT),
+                opened = moves.any { it.cashKind == CashKind.FLOAT }, left = close?.leftForNext ?: 0L)
+        }
+    }
 }

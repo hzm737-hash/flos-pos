@@ -116,7 +116,7 @@ enum class HistoryPeriod(val label: String) {
 }
 
 /**
- * Groups for the history filter. Every paid sale belongs to exactly one payment group; voided
+ * Groups for the history filter. Every paid sale belongs to its payment group, a mixed one to each of its methods with that part; voided
  * receipts, unpaid orders and cancelled orders have groups of their own, so each total adds up.
  */
 sealed class HistoryFilter(val key: String) {
@@ -158,7 +158,7 @@ sealed class HistoryFilter(val key: String) {
         val s = sw.sale
         return when (this) {
             All -> s.isPaid && !s.cancelled
-            is Paid -> s.isPaid && !s.cancelled && s.paymentMethod == method
+            is Paid -> s.isPaid && !s.cancelled && (if (s.isMixed) s.parts.any { it.method == method } else s.paymentMethod == method)
             Unpaid -> s.isOpen
             Voided -> s.isPaid && s.cancelled
             Cancelled -> s.saleStatus == SaleStatus.VOID
@@ -172,6 +172,7 @@ sealed class HistoryFilter(val key: String) {
     fun amountOf(sw: SaleWithItems): Long = when (this) {
         Tips -> sw.sale.tip
         AwaitingTransfer -> sw.sale.transferMissing
+        is Paid -> if (sw.sale.isMixed) sw.sale.parts.filter { it.method == method }.sumOf { it.amount } else sw.sale.received
         else -> if (sw.sale.isPaid) sw.sale.received else sw.sale.total
     }
 
@@ -222,7 +223,7 @@ fun HistoryScreen(vm: PosViewModel, onEditOrder: () -> Unit) {
 
     // Open orders are always loaded; in a past period only those opened in it are counted.
     val inPeriod = if (searching) sales
-        else sales.filter { !it.sale.isOpen || (it.sale.openedAt ?: it.sale.createdAt) in range.first until range.second }
+        else sales.filter { it.sale.dayAt in range.first until range.second }
     // A parking always shows every bill still waiting in it, also ones parked before the chosen period.
     fun source(f: HistoryFilter) = if (f is HistoryFilter.Parked && !searching) sales else inPeriod
     val groups = HistoryFilter.entries.map { f ->
@@ -230,8 +231,11 @@ fun HistoryScreen(vm: PosViewModel, onEditOrder: () -> Unit) {
         Triple(f, matching.size, matching.sumOf(f::amountOf))
     }
     // While searching, every match is shown whatever the group; otherwise the chosen group filters the list.
-    val shown = if (searching) inPeriod else source(filter).filter(filter::matches)
-    val byDay = shown.groupBy { Instant.ofEpochMilli(it.sale.createdAt).atZone(zone).toLocalDate() }
+    // Each bill is on the day it was opened, like in the day close; within the day the newest is first.
+    fun dayOf(sw: SaleWithItems) = Instant.ofEpochMilli(sw.sale.dayAt).atZone(zone).toLocalDate()
+    val shown = (if (searching) inPeriod else source(filter).filter(filter::matches))
+        .sortedWith(compareByDescending<SaleWithItems> { dayOf(it) }.thenByDescending { it.sale.createdAt })
+    val byDay = shown.groupBy(::dayOf)
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
         item { EetQueueBanner(vm) }
@@ -321,7 +325,7 @@ fun HistoryScreen(vm: PosViewModel, onEditOrder: () -> Unit) {
                 Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(dayFmt.format(day).replaceFirstChar { it.uppercase() }, style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f))
-                    Text(tr("%d dokladů", list.size) + " · " + Money.format(paid.sumOf { it.sale.received }), style = MaterialTheme.typography.labelMedium,
+                    Text(tr("%d dokladů", list.size) + " · " + Money.format(if (filter is HistoryFilter.Paid) paid.sumOf(filter::amountOf) else paid.sumOf { it.sale.received }), style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
@@ -482,8 +486,13 @@ private fun SaleRow(sw: SaleWithItems, fmt: SimpleDateFormat, eet: List<EetRecor
                         if (s.tip > 0) tr("spropitné %s", Money.format(s.tip)) else null,
                     ).joinToString(" · ")
                 }
+                // Paid on a later day than the one it is listed under: say when.
+                val zone = ZoneId.systemDefault()
+                val paidOn = Instant.ofEpochMilli(s.createdAt).atZone(zone).toLocalDate()
+                val later = s.isPaid && paidOn != Instant.ofEpochMilli(s.dayAt).atZone(zone).toLocalDate()
+                val time = (if (later) tr("zaplaceno %s", "${paidOn.dayOfMonth}. ${paidOn.monthValue}.") + " " else "") + fmt.format(Date(s.createdAt))
                 Text(
-                    listOf(fmt.format(Date(s.createdAt)), status, s.note.take(40)).filter { it.isNotBlank() }.joinToString(" · ") + eetLabel(eet),
+                    listOf(time, status, s.note.take(40)).filter { it.isNotBlank() }.joinToString(" · ") + eetLabel(eet),
                     style = MaterialTheme.typography.bodySmall,
                     color = if (muted) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 2,

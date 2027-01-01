@@ -99,9 +99,10 @@ private fun CashCard(vm: PosViewModel, cash: CashState) {
                 Icon(Icons.Rounded.Payments, null, tint = MaterialTheme.colorScheme.primary)
                 Text(tr("  Hotovost v pokladně"), style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.weight(1f))
-                Text(Money.format(cash.expected), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text(Money.format(cash.inDrawer), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             }
             if (cash.float != 0L) ReportRow(tr("Počáteční stav"), Money.format(cash.float))
+            if (!cash.isOpen && cash.left != 0L) ReportRow(tr("Ponecháno v zásuvce z minulé směny"), Money.format(cash.left))
             ReportRow(tr("Hotovostní tržby"), Money.format(cash.sales))
             if (cash.refunds != 0L) ReportRow(tr("Storna v hotovosti"), Money.format(-cash.refunds))
             if (cash.cashIn != 0L) ReportRow(tr("Vklady"), Money.format(cash.cashIn))
@@ -109,7 +110,8 @@ private fun CashCard(vm: PosViewModel, cash: CashState) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilledTonalButton(onClick = { dialog = CashKind.IN }) { Icon(Icons.Rounded.Add, null); Text(tr(" Vklad")) }
                 FilledTonalButton(onClick = { dialog = CashKind.OUT }) { Icon(Icons.Rounded.Remove, null); Text(tr(" Výběr")) }
-                Button(onClick = { dialog = CashKind.CLOSE }) { Icon(Icons.Rounded.Lock, null); Text(tr(" Uzavřít směnu")) }
+                // Only an open cash box can be closed; what came after the last close is counted in the next shift.
+                if (cash.isOpen) Button(onClick = { dialog = CashKind.CLOSE }) { Icon(Icons.Rounded.Lock, null); Text(tr(" Uzavřít směnu")) }
             }
         }
     }
@@ -133,7 +135,7 @@ private fun CashDialog(kind: CashKind, cash: CashState, parked: List<cz.flos.cor
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (close) ReportRow(tr("Očekáváno v pokladně"), Money.format(cash.expected), bold = true)
                 // Parked bills are not in the drawer yet: shown so they can be checked, not counted.
-                if (close) parked.filter { it.count > 0 }.forEach { p -> ReportRow(tr("Zaparkováno – nezapočteno") + ": ${tr(p.title)} (${p.count})", Money.format(p.total)) }
+                if (close) parked.filter { it.count > 0 }.forEach { p -> ReportRow(tr("Na parkovišti – není v zásuvce") + ": ${tr(p.title)} (${p.count})", Money.format(p.total)) }
                 OutlinedTextField(amount, { amount = it }, singleLine = true,
                     label = { Text(if (close) tr("Spočítaná hotovost (Kč)") else tr("Částka (Kč)")) },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
@@ -178,6 +180,13 @@ private fun ReportBody(r: DailyReport, vatPayer: Boolean, overdue: List<cz.flos.
                     ReportRow(tr("Spropitné (mimo DPH)"), Money.format(r.tips), bold = true)
                     ReportRow(tr("Přijato celkem"), Money.format(r.total + r.tips))
                 }
+                // Why the drawer has more or less cash than this day: bills opened on one day and paid on another, tips, stornos.
+                r.cash?.takeIf { it.differs }?.let { c ->
+                    HorizontalDivider()
+                    Text(tr("Hotovost – kontrola zásuvky"), fontWeight = FontWeight.Bold)
+                    c.rows().forEach { (label, amount) -> ReportRow(tr(label), Money.format(amount)) }
+                    ReportRow(tr("Přišlo v hotovosti"), Money.format(c.received), bold = true)
+                }
                 r.transfers?.let { t ->
                     HorizontalDivider()
                     Text(tr("QR platby a převody dne"), fontWeight = FontWeight.Bold)
@@ -194,6 +203,10 @@ private fun ReportBody(r: DailyReport, vatPayer: Boolean, overdue: List<cz.flos.
                     r.parked.forEach { p ->
                         ReportRow("${tr(p.title)} (${p.count})" + " · " + (if (p.counted) tr("započteno") else tr("nezapočteno")), Money.format(p.total))
                     }
+                }
+                r.openOrders?.takeIf { it.count > 0 }?.let { o ->
+                    HorizontalDivider()
+                    ReportRow("${tr(o.title)} (${o.count}) · " + tr("nezapočteno"), Money.format(o.total))
                 }
                 if (overdue.isNotEmpty()) Text(tr("%d zaparkovaných účtů čeká déle než %d dní (%s). Zavolejte zákazníkům.", overdue.size, alertDays,
                     Money.format(overdue.sumOf { it.sale.total })), color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold,
@@ -325,4 +338,5 @@ internal fun PizzaRows(p: cz.flos.core.PizzaCount, soldLabel: String) {
     ReportRow("  " + soldLabel, cz.flos.core.Qty.format(p.sold) + " " + tr("ks"))
     ReportRow("  " + tr("Parkoviště QR") + " – " + tr("čeká"), cz.flos.core.Qty.format(p.parkedQr) + " " + tr("ks"))
     ReportRow("  " + tr("Parkoviště Hotově") + " – " + tr("čeká"), cz.flos.core.Qty.format(p.parkedCash) + " " + tr("ks"))
+    if (p.countedBefore != 0.0) ReportRow("  " + tr("Z dřívější směny – nezapočteno"), cz.flos.core.Qty.format(p.countedBefore) + " " + tr("ks"))
 }

@@ -151,7 +151,12 @@ pages.dashboard = async (main) => {
       </div>
       <h2>DPH</h2>
       <table><tr><th>Sazba</th><th class="num">Základ</th><th class="num">DPH</th><th class="num">Celkem</th></tr>
-      ${r.byVat.map((v) => `<tr><td>${v.rate} %</td><td class="num">${kc(v.base)}</td><td class="num">${kc(v.vat)}</td><td class="num">${kc(v.gross)}</td></tr>`).join('')}</table>
+      ${r.byVat.map((v) => `<tr><td>${v.rate} %</td><td class="num">${kc(v.base)}</td><td class="num">${kc(v.vat)}</td><td class="num">${kc(v.gross)}</td></tr>`).join('')}
+      ${r.rounding ? `<tr><td>Zaokrouhlení</td><td></td><td></td><td class="num">${kc(r.rounding)}</td></tr>` : ''}
+      <tr><th>Celkem</th><th class="num">${kc(r.byVat.reduce((a, v) => a + v.base, 0))}</th><th class="num">${kc(r.byVat.reduce((a, v) => a + v.vat, 0))}</th><th class="num">${kc(r.revenue)}</th></tr></table>
+      <h2>Podle pokladen</h2>
+      <table><tr><th>Pokladna</th><th class="num">Účtenek</th><th class="num">Tržba</th></tr>
+      ${r.byDevice.map((d) => `<tr><td>${esc(d.key)}</td><td class="num">${d.count}</td><td class="num">${kc(d.amount)}</td></tr>`).join('')}</table>
       <h2>Nejprodávanější produkty</h2>
       <table><tr><th>Produkt</th><th class="num">Ks</th><th class="num">Tržba</th><th class="num">Náklad</th></tr>
       ${r.topProducts.map((p) => `<tr><td>${esc(p.name)}</td><td class="num">${qty(p.quantity)}</td><td class="num">${kc(p.revenue)}</td><td class="num">${p.cost ? kc(p.cost) : '–'}</td></tr>`).join('')}</table>

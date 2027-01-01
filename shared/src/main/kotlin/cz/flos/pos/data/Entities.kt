@@ -129,6 +129,10 @@ data class SaleEntity(
     val parkedKind: String? = null,
 ) {
     val isParked: Boolean get() = parkedNumber != null
+    /** One guest's receipt split off a parked bill: it knows the parking but has no number of its own there. */
+    val isParkedPart: Boolean get() = parkedNumber == null && parkedKind != null
+    /** The day the bill belongs to in every report: when it was opened, not when it was paid. */
+    val dayAt: Long get() = openedAt ?: createdAt
     val parkingKind: cz.flos.core.ParkedBills.Kind get() = cz.flos.core.ParkedBills.Kind.of(parkedKind)
     /** "Q-0007", "C-0003", or "P-0002" for a bill from before the two parkings. */
     val parkedLabel: String? get() = parkedNumber?.let { n ->

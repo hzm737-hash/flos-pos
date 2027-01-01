@@ -11,8 +11,11 @@ object Reports {
     private val DAY = DateTimeFormatter.ofPattern("yyyy-MM-dd").withZone(ZONE)
 
     fun summary(c: Connection, orgId: Long, from: Long, to: Long, branchId: Long?): SummaryReport {
-        val all = Sales.list(c, orgId, from, to, branchId)
+        val all = Sales.list(c, orgId, from, to, branchId, byOpened = true)
         val sales = all.filterNot { it.cancelled }
+        fun count(l: List<SaleDto>) = l.count { !it.isRefund }
+        val receipts = count(sales)
+        val deviceNames = c.query("SELECT id, name FROM devices WHERE org_id = ?", orgId) { it.getLong(1) to it.getString(2) }.toMap()
         val branchNames = c.query("SELECT id, name FROM branches WHERE org_id = ?", orgId) { it.getLong(1) to it.getString(2) }.toMap()
         val costs = unitCosts(c, orgId)
 
@@ -35,17 +38,21 @@ object Reports {
 
         val costKnown = products.isNotEmpty() && products.all { it.productId != null && (costs[it.productId] ?: 0) > 0 }
         return SummaryReport(
-            from = from, to = to, revenue = revenue, receipts = sales.size, cancelled = all.size - sales.size,
-            averageReceipt = if (sales.isEmpty()) 0 else revenue / sales.size,
+            from = from, to = to, revenue = revenue, receipts = receipts, cancelled = all.size - sales.size,
+            averageReceipt = if (receipts == 0) 0 else revenue / receipts,
             grossMargin = if (costKnown) products.sumOf { it.revenue - it.cost } else null,
-            byPayment = sales.groupBy { it.payment }.map { (k, l) -> Amount(k, l.sumOf { it.received }, l.size) }.sortedByDescending { it.amount },
+            byPayment = sales.flatMap { s -> byMethod(s).map { (k, a) -> Triple(k, a, if (s.isRefund) 0 else 1) } }.groupBy { it.first }
+                .map { (k, l) -> Amount(k, l.sumOf { it.second }, l.sumOf { it.third }) }.sortedByDescending { it.amount },
             byVat = vat,
-            byDay = sales.groupBy { DAY.format(Instant.ofEpochMilli(it.createdAt)) }.map { (k, l) -> Amount(k, l.sumOf { it.received }, l.size) }.sortedBy { it.key },
+            byDay = sales.groupBy { DAY.format(Instant.ofEpochMilli(it.dayAt)) }.map { (k, l) -> Amount(k, l.sumOf { it.received }, count(l)) }.sortedBy { it.key },
             byHour = sales.groupBy { Instant.ofEpochMilli(it.createdAt).atZone(ZONE).hour }
                 .map { (h, l) -> Amount(h.toString().padStart(2, '0'), l.sumOf { it.received }, l.size) }.sortedBy { it.key },
             byBranch = sales.groupBy { it.branchId }.map { (b, l) -> Amount(branchNames[b] ?: "#$b", l.sumOf { it.received }, l.size) }.sortedByDescending { it.amount },
             byCashier = sales.groupBy { it.cashier.ifBlank { "—" } }.map { (k, l) -> Amount(k, l.sumOf { it.received }, l.size) }.sortedByDescending { it.amount },
             topProducts = products.take(50),
+            byDevice = sales.groupBy { it.deviceId }.map { (d, l) -> Amount(deviceNames[d] ?: "#$d", l.sumOf { it.received }, count(l)) }.sortedByDescending { it.amount },
+            rounding = revenue - vat.sumOf { it.gross },
+            refunds = -sales.filter { it.isRefund }.sumOf { it.received },
         )
     }
 

@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BarChart
@@ -40,12 +41,11 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationRail
-import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -137,6 +137,10 @@ private fun FlosRoot(vm: PosViewModel) {
     LocalPlatform.current.BackHandler(enabled = canGoBack, onBack = goBack)
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(Unit) { vm.messages.collect { snackbar.showSnackbar(it) } }
+    // "Zpět" in the print question: the bill is in the cart again.
+    LaunchedEffect(Unit) { vm.openSale.collect { open(Screen.SELL) } }
+    // Back on the home screen with an unfinished order: it is set aside, the next order starts empty.
+    LaunchedEffect(screen) { if (screen == Screen.HOME) vm.setCartAside() }
     val wide = isWide()
     val settings by vm.settings.collectAsState()
     val allOpen by vm.openOrders.collectAsState()
@@ -183,17 +187,18 @@ private fun FlosRoot(vm: PosViewModel) {
         PaymentArrivedBanner(vm)
         // A driver is back in a few minutes (Řidiči): red, on every screen, until tapped.
         DriverAlertBanner(vm)
-        Row(Modifier.fillMaxSize()) {
-            if (wide) NavigationRail(Modifier.verticalScroll(rememberScrollState())) {
-                Screen.entries.filter { it.onPhoneBar }.forEach { s ->
-                    NavigationRailItem(
-                        selected = screen == s || (s == Screen.HOME && !screen.onPhoneBar),
-                        onClick = { tab(s) },
-                        icon = { NavIcon(s, openOrders.size) },
-                        label = { Text(tr(s.label)) },
-                    )
-                }
+        // The shift is closed: a red line until somebody opens it, and a question when a sale starts.
+        ShiftClosedNotice(vm, screen)
+        // Wide screens have no bar with tabs: one slim line leads home and says where we are.
+        if (wide && screen != Screen.HOME) Row(Modifier.fillMaxWidth().height(40.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = { tab(Screen.HOME) }, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp)) {
+                Icon(Icons.Rounded.Home, null)
+                Text("  " + tr(Screen.HOME.label))
             }
+            Text(tr(screen.label), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f).padding(start = 8.dp))
+            if (openOrders.isNotEmpty() && screen != Screen.ORDERS) TextButton(onClick = { open(Screen.ORDERS) }) { Text(tr("Objednávky") + " (${openOrders.size})") }
+        }
+        Row(Modifier.fillMaxWidth().weight(1f)) {
             // Screens that print: the Bluetooth printer is connected now, not when the first print is asked for.
             LaunchedEffect(screen) {
                 if (screen in PRINTING_SCREENS) vm.warmUpPrinter()
@@ -252,6 +257,7 @@ private fun FlosRoot(vm: PosViewModel) {
 @Composable
 private fun PrintQuestionDialog(vm: PosViewModel) {
     val waiting by vm.printQuestion.collectAsState()
+    val canGoBack by vm.printBack.collectAsState()
     if (waiting.isEmpty()) return
     androidx.compose.material3.AlertDialog(
         onDismissRequest = {},
@@ -262,8 +268,7 @@ private fun PrintQuestionDialog(vm: PosViewModel) {
                 waiting.forEach { Text("• $it") }
             }
         },
-        confirmButton = { androidx.compose.material3.Button(onClick = { vm.answerPrint(true) }) { Text(tr("Tisknout")) } },
-        dismissButton = { androidx.compose.material3.TextButton(onClick = { vm.answerPrint(false) }) { Text(tr("Netisknout")) } },
+        confirmButton = { PrintButtons(onPrint = { vm.answerPrint(true) }, onSkip = { vm.answerPrint(false) }, onBack = if (canGoBack) vm::printGoBack else null) },
     )
 }
 

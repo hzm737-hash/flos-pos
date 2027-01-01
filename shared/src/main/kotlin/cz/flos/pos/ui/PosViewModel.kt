@@ -83,7 +83,14 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
     /** What waits for "Tisknout / Netisknout": one line per document, all answered together. */
     private val _printQuestion = MutableStateFlow<List<String>>(emptyList())
     val printQuestion: StateFlow<List<String>> = _printQuestion
-    private val pendingPrints = mutableListOf<Pair<() -> Unit, () -> Unit>>()
+    private class PendingPrint(val label: String, val job: () -> Unit, val skip: () -> Unit, val back: (() -> Unit)?)
+    private val pendingPrints = mutableListOf<PendingPrint>()
+    /** The print question can be taken back ("Zpět"): a bill was just parked and is still open. */
+    private val _printBack = MutableStateFlow(false)
+    val printBack: StateFlow<Boolean> = _printBack.asStateFlow()
+    /** A bill went back into the cart ("Zpět" in the print question): the sale screen opens. */
+    private val _openSale = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    val openSale: kotlinx.coroutines.flow.SharedFlow<Unit> = _openSale
 
     /** Variable symbol given to the cart on the till before payment (QR on the screen or a pre-bill), with that cart. */
     private var qrReservation: Pair<Cart, String>? = null
@@ -122,18 +129,19 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
 
     /** Cash that should be in the drawer since the last shift close. */
     @OptIn(ExperimentalCoroutinesApi::class)
-    val cashState: StateFlow<CashState> = cashDao.lastClose().flatMapLatest { since ->
+    val cashState: StateFlow<CashState> = cashDao.closes(1).flatMapLatest { last ->
+        val close = last.firstOrNull()
+        val since = close?.at ?: 0L
         combine(cashDao.since(since), salesDao.cashReceivedSince(since), salesDao.cashRefundedSince(since)) { moves, sales, refunds ->
-            CashState(
-                since = since,
-                float = moves.filter { it.cashKind == CashKind.FLOAT }.sumOf { it.amount },
-                sales = sales,
-                refunds = refunds,
-                cashIn = moves.filter { it.cashKind == CashKind.IN }.sumOf { it.amount },
-                cashOut = moves.filter { it.cashKind == CashKind.OUT }.sumOf { it.amount },
-            )
+            CashState.of(close, moves, sales, refunds)
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), CashState(0, 0, 0, 0, 0, 0))
+
+    /** True = nobody has opened the shift after the last close; null until the database has answered. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val shiftClosed: StateFlow<Boolean?> = cashDao.closes(1).flatMapLatest { last ->
+        cashDao.since(last.firstOrNull()?.at ?: 0L).map { moves -> moves.none { it.cashKind == CashKind.FLOAT } }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     val shiftCloses = cashDao.closes().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
@@ -162,6 +170,7 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
 
     /** Puts the items of an old receipt into the cart again (the same order once more). */
     fun repeatSale(sw: SaleWithItems) {
+        setCartAside()
         clearCart()
         _cart.value = sw.toCart().let { c -> c.copy(items = c.items.filter { it.quantity > 0 }) }
         sw.sale.customerId?.let { id -> viewModelScope.launch { _customer.value = customerDao.get(id) } }
@@ -188,6 +197,10 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
     val waitingTransfers = bankDao.waitingSalesFlow().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val bankPayments = bankDao.recent().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
+    /** The last payments paired with a bill, each with the name of that bill (receipt number or Q-0001). */
+    val matchedPayments = bankDao.matched().map { list ->
+        list.map { p -> p to p.saleId?.let { salesDao.get(it)?.sale }?.let { s -> listOfNotNull(s.parkedLabel, s.number.takeIf { s.isPaid }).joinToString(" · ") }.orEmpty() }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     /** Result of the last bank check, shown in settings and on the bank dialog. */
     private val _bankState = MutableStateFlow<String?>(null)
     val bankState: StateFlow<String?> = _bankState.asStateFlow()
@@ -238,12 +251,11 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
 
         // Asks the bank only while a payment is expected (BankPollPolicy): banks block tokens that are asked all the time.
         viewModelScope.launch {
-            var lastCheck = 0L
             while (true) {
                 val src = settings.value.bankSource
                 if (src != BankSource.OFF) {
                     val now = System.currentTimeMillis()
-                    if (now - lastCheck >= bankInterval(src, now)) { lastCheck = now; checkBank(silent = true) }
+                    if (now - lastBankCheck >= bankInterval(src, now)) checkBank(silent = true)
                 }
                 delay(5_000)
             }
@@ -325,6 +337,23 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
 
     fun checkBankNow() = viewModelScope.launch { checkBank(silent = false) }
 
+    /** When the bank was asked last, and whether it was still preparing a file with payments then. */
+    @Volatile private var lastBankCheck = 0L
+    @Volatile private var bankFilePending = false
+
+    /** A parking screen was opened with bills waiting for money: the bank is asked now, unless it was asked a moment ago. */
+    fun checkBankForParking() {
+        if (settings.value.bankSource == BankSource.OFF || parkedBills.value.isEmpty()) return
+        if (System.currentTimeMillis() - lastBankCheck < 60_000L) return
+        viewModelScope.launch { checkBank(silent = true) }
+    }
+
+    /** Hides the payments without a bill read more than [days] days ago (they stay in the database). */
+    fun hideOldPayments(days: Int) = viewModelScope.launch {
+        val n = flos.bank.ignoreOlderThan(days)
+        _messages.tryEmit(tr("Skryto plateb: %d", n))
+    }
+
     /** A statement file (GPC/ABO or CAMT.053) downloaded from any bank's internet banking. */
     fun importStatement(bytes: ByteArray) = viewModelScope.launch {
         _busy.value = tr("Načítám výpis…")
@@ -340,10 +369,16 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
     }
 
     private suspend fun checkBank(silent: Boolean) {
+        lastBankCheck = System.currentTimeMillis()
         val time = java.time.LocalTime.now().withNano(0).withSecond(0)
         runCatching { flos.bank.check() }
             .onSuccess { r ->
-                _bankState.value = tr("Naposledy zkontrolováno %s: %d nových plateb", time.toString(), r.newPayments)
+                bankFilePending = r.pending
+                _bankState.value = listOfNotNull(
+                    tr("Naposledy zkontrolováno %s: %d nových plateb", time.toString(), r.newPayments),
+                    if (r.pending) tr("Banka ještě připravuje soubor s platbami, zkusím to znovu za minutu.") else null,
+                    if (r.unreadable > 0) tr("Nepodařilo se přečíst souborů z banky: %d", r.unreadable) else null,
+                ).joinToString("\n")
                 report(r, silent)
             }
             .onFailure {
@@ -369,12 +404,14 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
     private suspend fun report(r: BankCheck, silent: Boolean) {
         r.tips.forEach { (sale, tip) -> recordTipInEet(sale, tip) }
         // Web orders paid with the QR code on the ticket: closed now with a receipt and EET (Rozvoz – čeká na platbu).
-        r.paidOrders.forEach { (sw, amount) ->
+        val paidOrders = r.paidOrders.filter { (sw, _) -> sw.sale.id !in closing && salesDao.statusOf(sw.sale.id) == SaleStatus.OPEN.name }
+        paidOrders.forEach { (sw, amount) ->
+            leaveCart(sw)
             pay(sw.sale, sw.toCart(), PaymentMethod.QR_TRANSFER, null, bankConfirmed = amount, print = settings.value.deliveryPaidPrint, askPrint = true)
             _messages.tryEmit(if (sw.sale.isParked) tr("Účet %s zaplacen QR platbou, účtenka vystavena", sw.sale.parkedLabel.orEmpty())
                 else tr("Objednávka č. %d zaplacena QR platbou, účtenka vystavena", sw.sale.orderNumber ?: 0))
         }
-        announcePayments(r.confirmed.map { (it.total + it.tip) to it.number } + r.paidOrders.map { it.second to orderName(it.first.sale) })
+        announcePayments(r.confirmed.map { (it.total + it.tip) to it.number } + paidOrders.map { it.second to orderName(it.first.sale) })
         r.confirmed.forEach { sale ->
             _messages.tryEmit(if (sale.tip > 0) tr("Platba za účtenku %s přišla, spropitné %s", sale.number, Money.format(sale.tip))
                 else tr("Platba za účtenku %s přišla", sale.number))
@@ -383,6 +420,31 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
         if (r.unmatched > 0) _messages.tryEmit(tr("%d plateb nelze přiřadit, zkontrolujte je v Historii → Platby z banky", r.unmatched))
         else if (!silent && r.newPayments == 0) _messages.tryEmit(tr("Žádné nové platby"))
     }
+
+    /**
+     * The bank closed a bill that is open in the cart: the cart lets go of it, so it cannot be paid or saved again.
+     * Dishes added in the cart and not saved yet were not paid; they stay in the cart as a new sale.
+     */
+    private fun leaveCart(paid: SaleWithItems) {
+        if (_editingOrder.value?.id != paid.sale.id) return
+        val rest = _cart.value.without(paid.toCart())
+        val table = _editingOrder.value?.tableName
+        clearCart()
+        if (rest.isEmpty()) return
+        _cart.value = rest
+        _pendingTable.value = table
+        _messages.tryEmit(tr("Účet mezitím zaplatila banka. V košíku zůstalo jen to, co ještě zaplaceno není."))
+    }
+
+    /** Open orders and bills being closed right now, and receipts being changed: a second tap must not do it twice. */
+    private val closing = mutableSetOf<Long>()
+
+    /** Whether the order can still be changed or paid: not paid, cancelled or erased meanwhile. Says so when it cannot. */
+    private suspend fun stillOpen(id: Long): Boolean =
+        (id !in closing && salesDao.statusOf(id) == SaleStatus.OPEN.name)
+            .also { if (!it) sayClosed() }
+
+    private fun sayClosed() { _messages.tryEmit(tr("Tento účet už je zaplacený nebo zrušený, nic se nezměnilo.")) }
 
     /**
      * When the business keeps the tips they are its takings and go to EET (outside the VAT base).
@@ -414,7 +476,7 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
     /** Sets the tip of a paid sale (e.g. a card or cash tip given after the receipt was printed). */
     fun setTip(sale: SaleEntity, tip: Long) = viewModelScope.launch {
         if (tip < 0 || !sale.isPaid || sale.cancelled) return@launch
-        salesDao.update(sale.copy(tip = tip))
+        salesDao.update(sale.copy(tip = tip, uploaded = false))
         recordTipInEet(sale, tip - sale.tip)
         _messages.tryEmit(tr("Spropitné uloženo: %s", Money.format(tip)))
     }
@@ -972,7 +1034,7 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
             .maxOfOrNull { it.sale.openedAt ?: it.sale.createdAt } else null
         val parked = parkedBills.value.maxOfOrNull { it.sale.openedAt ?: it.sale.createdAt }
         val newest = listOfNotNull(waiting, webQr, parked).maxOrNull()
-        return cz.flos.core.bank.BankPollPolicy.intervalMs(source, now, qrShownSince, newest)
+        return cz.flos.core.bank.BankPollPolicy.intervalMs(source, now, qrShownSince, newest, bankFilePending)
     }
 
     // ---- Kitchen ----
@@ -988,6 +1050,7 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
 
     /** Starts a new order for a free table: an empty cart that is saved or paid with that table. */
     fun startTable(name: String) {
+        setCartAside()
         _cart.value = Cart()
         _editingOrder.value = null
         _pendingTable.value = name
@@ -1044,6 +1107,7 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
 
     /** An open order from the list (counter, takeaway) moved onto a table, joined with its bill if it has one. */
     fun moveOrderToTable(sw: SaleWithItems, table: String) {
+        setCartAside()
         _cart.value = sw.toCart()
         _editingOrder.value = sw.sale
         _pendingTable.value = null
@@ -1065,7 +1129,60 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
     fun setQuantity(index: Int, qty: Double) = _cart.update { it.setQuantity(index, qty) }
     fun setLineDiscount(index: Int, percent: Int) { if (percent > 0 && !allow(cz.flos.core.Permission.DISCOUNT)) return; val p = limited(percent); _cart.update { it.setLineDiscount(index, p) } }
     fun setCartDiscount(percent: Int) { if (percent > 0 && !allow(cz.flos.core.Permission.DISCOUNT)) return; val p = limited(percent); _cart.update { it.setDiscount(p) } }
+    // ---- "Rozpracované": orders started and left unfinished ----
+    private val _asideCarts = MutableStateFlow(cz.flos.core.AsideCarts.parse(flos.settings.asideCarts))
+    val asideCarts: StateFlow<List<cz.flos.core.AsideCart>> = _asideCarts.asStateFlow()
+
+    private fun saveAside(change: (List<cz.flos.core.AsideCart>) -> List<cz.flos.core.AsideCart>) {
+        _asideCarts.update(change)
+        flos.settings.asideCarts = cz.flos.core.AsideCarts.encode(_asideCarts.value)
+    }
+
+    /**
+     * The sale screen was left for the home screen, or another bill is about to open in the cart: an unfinished order is set
+     * aside, so the next one starts empty. A saved bill with no changes is just closed; it is still in its list.
+     */
+    fun setCartAside() {
+        val cart = _cart.value
+        val order = _editingOrder.value
+        val base = cartBase
+        if (!cart.isEmpty() && (order == null || base == null || cz.flos.core.CartText.encode(cart) != cz.flos.core.CartText.encode(withServiceCharge(base)))) {
+            val now = System.currentTimeMillis()
+            val entry = cz.flos.core.AsideCart(
+                id = maxOf(now, (_asideCarts.value.maxOfOrNull { it.id } ?: 0) + 1), at = now, items = cz.flos.core.CartText.encode(cart),
+                table = currentTable, customerId = _customer.value?.id, service = _serviceType.value, priceList = _priceList.value,
+                cashier = settings.value.cashier, orderId = order?.id, base = if (order != null) base?.let(cz.flos.core.CartText::encode) else null,
+                label = order?.let { orderName(it) }.orEmpty(),
+            )
+            saveAside { it + entry }
+            _messages.tryEmit(tr("Nedokončená objednávka je v Rozpracované."))
+        } else if (cart.isEmpty() && order == null && _pendingTable.value == null) return
+        clearCart()
+    }
+
+    /** "Pokračovat": the unfinished order comes back into the cart (what is there now is set aside first). */
+    fun resumeAside(a: cz.flos.core.AsideCart) = viewModelScope.launch {
+        if (_asideCarts.value.none { it.id == a.id }) return@launch
+        val stored = a.orderId?.let { id -> salesDao.get(id)?.takeIf { id !in closing && it.sale.saleStatus == SaleStatus.OPEN } }
+        val cart = if (a.orderId == null) a.cart() else a.resume(stored?.toCart())
+        setCartAside()
+        saveAside { l -> l.filterNot { it.id == a.id } }
+        if (stored != null) { editOrder(stored) } else if (a.orderId != null) sayClosed()
+        _cart.value = cart
+        if (cart.isEmpty()) return@launch
+        if (stored == null) _pendingTable.value = a.table
+        _serviceType.value = a.service
+        _priceList.value = a.priceList
+        _customer.value = a.customerId?.let { customerDao.get(it) }
+    }
+
+    fun deleteAside(a: cz.flos.core.AsideCart) = saveAside { l -> l.filterNot { it.id == a.id } }
+
+    /** What the saved bill in the cart held when it was opened there. */
+    private var cartBase: Cart? = null
+
     fun clearCart() {
+        cartBase = null
         _cart.update { it.clear() }
         _editingOrder.value = null
         _pendingTable.value = null
@@ -1123,8 +1240,9 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
             vatPercent = it.vatRate.percent, quantity = it.quantity, discountPercent = it.discountPercent)
     }
 
-    /** Pays the cart. When an open order is loaded into the cart, that order is paid and closed. */
-    fun checkout(payment: PaymentMethod, cashGiven: Long?, onDone: () -> Unit) {
+    /** Pays the cart. When an open order is loaded into the cart, that order is paid and closed.
+     *  [tip] = given on top of the bill; [print] = the person already chose (true / false), null = as in the settings. */
+    fun checkout(payment: PaymentMethod, cashGiven: Long?, tip: Long = 0, print: Boolean? = null, onDone: () -> Unit) {
         val cart = _cart.value
         if (cart.isEmpty()) return
         val order = _editingOrder.value
@@ -1140,18 +1258,18 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
         _serviceType.value = null
         _priceList.value = null
         onDone()
-        viewModelScope.launch { pay(order, cart, payment, cashGiven, foreign, table, customer, service = service) }
+        viewModelScope.launch { pay(order, cart, payment, cashGiven, foreign, table, customer, service = service, print = print, tipGiven = tip) }
     }
 
     /**
      * Pays the cart with several methods at once, e.g. meal vouchers and the rest in cash.
      * [parts] must add up to the cart total; [cashGiven] is the cash handed over for the cash part.
      */
-    fun checkoutMixed(parts: List<cz.flos.core.PaymentPart>, cashGiven: Long?, onDone: () -> Unit) {
+    fun checkoutMixed(parts: List<cz.flos.core.PaymentPart>, cashGiven: Long?, print: Boolean? = null, onDone: () -> Unit) {
         val cart = _cart.value
         val used = parts.filter { it.amount > 0 }
         if (cart.isEmpty() || used.sumOf { it.amount } != cart.total) return
-        if (used.size < 2) return checkout(used.firstOrNull()?.method ?: PaymentMethod.CASH, cashGiven, onDone)
+        if (used.size < 2) return checkout(used.firstOrNull()?.method ?: PaymentMethod.CASH, cashGiven, print = print, onDone = onDone)
         val order = _editingOrder.value
         val table = currentTable
         val customer = _customer.value
@@ -1163,7 +1281,7 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
         _serviceType.value = null
         _priceList.value = null
         onDone()
-        viewModelScope.launch { pay(order, cart, cz.flos.core.PaymentPart.main(used), cashGiven, false, table, customer, used, service) }
+        viewModelScope.launch { pay(order, cart, cz.flos.core.PaymentPart.main(used), cashGiven, false, table, customer, used, service, print = print) }
     }
 
     /**
@@ -1171,7 +1289,7 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
      * quantity) as a receipt of its own. The rest stays in the cart, and on the open order or
      * table when one is loaded, for the next guest.
      */
-    fun payPart(selected: Map<Int, Double>, payment: PaymentMethod, cashGiven: Long?, onDone: () -> Unit) {
+    fun payPart(selected: Map<Int, Double>, payment: PaymentMethod, cashGiven: Long?, tip: Long = 0, print: Boolean? = null, onDone: () -> Unit) {
         val cart = _cart.value
         val partItems = cart.items.mapIndexedNotNull { i, item ->
             val q = Qty.norm((selected[i] ?: 0.0).coerceIn(0.0, item.quantity))
@@ -1182,7 +1300,7 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
             val q = Qty.norm(item.quantity - (selected[i] ?: 0.0).coerceIn(0.0, item.quantity))
             if (q >= Qty.MIN) item.copy(quantity = q) else null
         }
-        if (restItems.isEmpty()) return checkout(payment, cashGiven, onDone)
+        if (restItems.isEmpty()) return checkout(payment, cashGiven, tip, print, onDone)
         val part = Cart(partItems, cart.discountPercent)
         val rest = Cart(restItems, cart.discountPercent)
         val order = _editingOrder.value
@@ -1197,19 +1315,22 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
         onDone()
         viewModelScope.launch {
             if (order != null) {
+                if (!stillOpen(order.id)) { clearCart(); return@launch }
                 val updated = order.copy(total = rest.total, received = rest.total, variableSymbol = order.variableSymbol.takeIf { order.isParked })
                 salesDao.replace(updated, itemsOf(rest))
                 _editingOrder.value = updated
+                cartBase = rest
             }
-            pay(null, part, payment, cashGiven, foreign, table, _customer.value, presetVs = partVs)
+            pay(null, part, payment, cashGiven, foreign, table, _customer.value, presetVs = partVs,
+                kitchen = order == null, partOf = order, print = print, tipGiven = tip)
         }
     }
 
     /** Pays an open order straight from the order list. */
-    fun payOrder(sw: SaleWithItems, payment: PaymentMethod, cashGiven: Long?) {
+    fun payOrder(sw: SaleWithItems, payment: PaymentMethod, cashGiven: Long?, tip: Long = 0, print: Boolean? = null) {
         val foreign = _foreignTransfer.value && payment == PaymentMethod.QR_TRANSFER
         _foreignTransfer.value = false
-        viewModelScope.launch { pay(sw.sale, sw.toCart(), payment, cashGiven, foreign) }
+        viewModelScope.launch { pay(sw.sale, sw.toCart(), payment, cashGiven, foreign, print = print, tipGiven = tip) }
     }
 
     /**
@@ -1231,12 +1352,23 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
         askPrint: Boolean = false,
         /** False for a receipt that replaces another one: the kitchen already has the order. */
         kitchen: Boolean = true,
+        /** The bill this receipt is a part of (split bill) or replaces: it stays on that bill's day in every report. */
+        partOf: SaleEntity? = null,
+        /** Tip typed in the payment dialog: kept outside the sale, and part of the amount in the QR code. */
+        tipGiven: Long = 0,
     ) {
+        if (order != null) {
+            // Paid once only: a second tap, or the bank closing the same bill at this moment, stops here.
+            // The id is taken before the stored status is read, so two calls can never both get through.
+            if (!closing.add(order.id)) { paidByHand = false; sayClosed(); return }
+            val open = try { salesDao.statusOf(order.id) == SaleStatus.OPEN.name } catch (e: Exception) { closing.remove(order.id); throw e }
+            if (!open) { closing.remove(order.id); paidByHand = false; sayClosed(); return }
+        }
         val s = settings.value
         val mixed = parts.size > 1
         val confirmedByHand = bankConfirmed != null || (paidByHand && !mixed && payment == PaymentMethod.QR_TRANSFER)
         paidByHand = false
-        val rate = if (foreign) eurRate() else null
+        val rate = if (foreign) try { eurRate() } catch (e: Exception) { order?.let { closing.remove(it.id) }; throw e } else null
         val now = LocalDateTime.now()
         val millis = nowMillis(now)
         val number = flos.settings.nextReceiptNumber(now.year)
@@ -1251,7 +1383,7 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
         // A mixed payment with a QR part: the QR code is for that part only, and the bank waits for that part.
         val qrPart = if (mixed) parts.filter { it.method == PaymentMethod.QR_TRANSFER }.sumOf { it.amount } else 0L
         val qr = if (mixed) { if (qrPart > 0) qrFor(qrPart, vs, "${s.businessName} uctenka $number") else null }
-            else if (payment == PaymentMethod.QR_TRANSFER && epc == null && !confirmedByHand) qrFor(cart.total, vs, "${s.businessName} uctenka $number") else null
+            else if (payment == PaymentMethod.QR_TRANSFER && epc == null && !confirmedByHand) qrFor(cart.total + tipGiven, vs, "${s.businessName} uctenka $number") else null
         val transfer = if (mixed) qrPart > 0 else payment == PaymentMethod.QR_TRANSFER || payment == PaymentMethod.BANK_TRANSFER
         val received = if (payment == PaymentMethod.CASH && !mixed) Money.roundToCrowns(cart.total) else cart.total
         val sale = (order ?: SaleEntity(number = number, createdAt = millis, total = cart.total, payment = payment.name)).copy(
@@ -1260,8 +1392,8 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
             variableSymbol = if (transfer) vs else null,
             received = received, status = SaleStatus.PAID.name,
             bankStatus = if (confirmedByHand) TransferStatus.CONFIRMED.name else if (transfer) TransferStatus.WAITING.name else null,
-            bankPaid = if (confirmedByHand) bankConfirmed ?: cart.total else 0, bankConfirmedAt = if (confirmedByHand) millis else null,
-            tip = if (bankConfirmed != null) (bankConfirmed - cart.total).coerceAtLeast(0) else order?.tip ?: 0,
+            bankPaid = if (confirmedByHand) bankConfirmed ?: (cart.total + tipGiven) else 0, bankConfirmedAt = if (confirmedByHand) millis else null,
+            tip = if (bankConfirmed != null) (bankConfirmed - cart.total).coerceAtLeast(0) else tipGiven.takeIf { it > 0 } ?: order?.tip ?: 0,
             payCurrency = epc?.let { "EUR" }, payAmount = epc?.amount, eurRate = epc?.let { rate },
             tableName = table, customerId = customer?.id ?: order?.customerId,
             paymentParts = if (mixed) cz.flos.core.PaymentPart.format(parts) else null,
@@ -1269,14 +1401,17 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
             serviceType = service,
             // A paid web order keeps no customer's name, phone or address on the till; the receipt still prints them.
             note = cz.flos.core.WebOrders.withoutCustomer(order?.note.orEmpty()),
-        )
+        ).let { new ->
+            if (partOf == null) new
+            else new.copy(openedAt = partOf.dayAt, parkedKind = if (partOf.isParked || partOf.isParkedPart) partOf.parkingKind.name else null)
+        }
         // The sale and its EET record are stored before anything is sent or printed.
-        val saleId = if (order == null) salesDao.insert(sale, itemsOf(cart)) else { salesDao.replace(sale, itemsOf(cart)); sale.id }
+        val saleId = if (order == null) salesDao.insert(sale, itemsOf(cart)) else { try { salesDao.replace(sale, itemsOf(cart)) } finally { closing.remove(sale.id) }; sale.id }
         val record = if (payment.eet && received != 0L) eet.createRecord(saleId, number, millis, received, storno = false) else null
         // The customer may have paid the QR code on the screen already: that payment is matched now.
         if (transfer && !confirmedByHand && s.bankSource != BankSource.OFF) viewModelScope.launch { runCatching { flos.bank.rematch() }.onSuccess { report(it, silent = true) } }
 
-        _lastPaid.value = LastPaid(System.currentTimeMillis(), received, cashGiven?.let { it - received }?.takeIf { it > 0 })
+        _lastPaid.value = LastPaid(System.currentTimeMillis(), received, cashGiven?.let { it - received - tipGiven }?.takeIf { it > 0 })
         val sent = record?.let { sendToEet(it) }
         val buyer = customer ?: sale.customerId?.let { customerDao.get(it) }
         val earned = if (buyer != null) pointsFor(received) else 0L
@@ -1288,11 +1423,14 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
             (order?.note ?: sale.note).takeIf { it.isNotBlank() },
         ).joinToString(" · ")
         val receipt = Receipt(number, now, s.cashier, cart, payment, cashGiven, qr, eet = sent?.let(::eetInfo), note = note,
-            epc = epc, eurRate = epc?.let { rate }, parts = if (mixed) parts else emptyList())
+            epc = epc, eurRate = epc?.let { rate }, parts = if (mixed) parts else emptyList(), tip = sale.tip)
         val drawer = s.openDrawer && (payment == PaymentMethod.CASH || sale.cashPart > 0)
-        if (bankConfirmed != null && sale.tip > 0) recordTipInEet(sale.copy(id = saleId), sale.tip)
+        if ((bankConfirmed != null || tipGiven > 0) && sale.tip > 0) recordTipInEet(sale.copy(id = saleId), sale.tip)
         // More printers: a copy of the receipt, and a kitchen ticket for a counter sale paid at once.
-        if (order == null && kitchen && printerProfiles.value.any { it.enabled && it.printsPaidSales })
+        // "Netisknout" in the payment dialog prints nothing; "Tisknout" prints it without another question.
+        val toKitchen = order == null && kitchen && printerProfiles.value.any { it.enabled && it.printsPaidSales }
+        if (toKitchen && print == true && !askPrint) printProfiles(paidCart = cart, title = number.takeLast(6), note = "")
+        else if (toKitchen && print == null)
             askToPrint(tr("Bon do kuchyně – účtenka %s", number)) { printProfiles(paidCart = cart, title = number.takeLast(6), note = "") }
         if (print == true && !askPrint) {
             printProfiles(receipt = receipt)
@@ -1343,6 +1481,7 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
         _serviceType.value = null
         _priceList.value = null
         viewModelScope.launch {
+            if (existing != null && !stillOpen(existing.id)) return@launch
             val s = settings.value
             val now = LocalDateTime.now()
             val sale = if (existing != null) {
@@ -1404,6 +1543,7 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
         _serviceType.value = null
         _priceList.value = null
         viewModelScope.launch {
+            if (existing != null && !stillOpen(existing.id)) return@launch
             val s = settings.value
             val now = LocalDateTime.now()
             // A parked bill changed and parked again in the same parking keeps its number; moved to the other one, it gets that one's next.
@@ -1425,8 +1565,17 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
                 ).let { it.copy(id = salesDao.insert(it, itemsOf(cart))) }
             }
             val label = sale.parkedLabel.orEmpty()
-            askToPrint(tr("Předúčet %s", label), onSkip = { _messages.tryEmit(tr("Účet %s zaparkován", label)) }) { printParked(sale, cart) }
+            askToPrint(tr("Předúčet %s", label), onSkip = { _messages.tryEmit(tr("Účet %s zaparkován", label)) },
+                onBack = { reopenParked(sale.id) }) { printParked(sale, cart) }
         }
+    }
+
+    /** The bill just parked goes back into the cart; parked again in the same parking it keeps its number. */
+    private fun reopenParked(id: Long) = viewModelScope.launch {
+        if (!stillOpen(id)) return@launch
+        val sw = salesDao.get(id) ?: return@launch
+        editOrder(sw)
+        _openSale.tryEmit(Unit)
     }
 
     /** The pre-bill of a parked bill: its number P-0001 and a QR payment with its own variable symbol. */
@@ -1692,6 +1841,7 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
                 if (_editingOrder.value?.id == existing.sale.id) {
                     _cart.update { c -> lines.items.fold(c) { acc, it -> acc.add(it.productId, it.name, it.unitPrice, it.vatRate, it.quantity, it.discountPercent) } }
                     _editingOrder.value = updated
+                    cartBase = cart
                 }
                 updated
             } else {
@@ -1928,6 +2078,7 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
         if (existing != null && _editingOrder.value?.id == existing.sale.id) {
             _cart.update { c -> lines.items.fold(c) { acc, it -> acc.add(it.productId, it.name, it.unitPrice, it.vatRate, it.quantity, it.discountPercent) } }
             _editingOrder.value = sale
+            cartBase = salesDao.get(sale.id)?.toCart()
         }
         _messages.tryEmit(tr("Objednávka ze stolu %s přijata", table) +
             (if (unmatched.isNotEmpty()) " " + tr("(cena z webu: %s)", unmatched.joinToString(", ")) else ""))
@@ -2055,6 +2206,8 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
 
     /** Loads an open order into the cart so items can be added or removed. */
     fun editOrder(sw: SaleWithItems) {
+        setCartAside()
+        cartBase = sw.toCart()
         _cart.value = sw.toCart()
         _editingOrder.value = sw.sale
         _pendingTable.value = null
@@ -2070,6 +2223,7 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
     /** Cancels an unpaid order. It stays in history as cancelled; nothing is sent to EET. */
     fun cancelOrder(sw: SaleWithItems, reason: String) = viewModelScope.launch {
         if (!allow(cz.flos.core.Permission.CANCEL_ORDER)) return@launch
+        if (!stillOpen(sw.sale.id)) return@launch
         voidOrder(sw, reason)
         _messages.tryEmit(if (sw.sale.isParked) tr("Účet %s zrušen", sw.sale.parkedLabel.orEmpty()) else tr("Objednávka č. %d zrušena", sw.sale.orderNumber ?: 0))
     }
@@ -2077,7 +2231,7 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
     /** "Zrušit vše" on a parking: cancels every bill shown; each stays struck out in T-Park and in the history. */
     fun cancelOrders(bills: List<SaleWithItems>, reason: String) = viewModelScope.launch {
         if (!allow(cz.flos.core.Permission.CANCEL_ORDER)) return@launch
-        val open = bills.filter { it.sale.isOpen }
+        val open = bills.filter { it.sale.isOpen && it.sale.id !in closing && salesDao.statusOf(it.sale.id) == SaleStatus.OPEN.name }
         open.forEach { voidOrder(it, reason) }
         _messages.tryEmit(tr("Zrušeno účtů: %d", open.size))
     }
@@ -2128,7 +2282,7 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
             // A mixed payment's QR code is for its QR part only.
             sw.sale.qrPart.takeIf { it > 0 }?.let { qrFor(it, sw.sale.variableSymbol, "${s.businessName} uctenka ${sw.sale.number}") }
         } else if (payment == PaymentMethod.QR_TRANSFER && !foreign) {
-            qrFor(sw.sale.total, sw.sale.variableSymbol, "${s.businessName} uctenka ${sw.sale.number}")
+            qrFor(sw.sale.total + (if (sw.sale.awaitsTransfer) sw.sale.tip else 0), sw.sale.variableSymbol, "${s.businessName} uctenka ${sw.sale.number}")
         } else null
         val epc = if (foreign) s.eurIban?.let { iban ->
             cz.flos.core.EpcQr(s.businessName, iban, sw.sale.payAmount!!, "/VS/${sw.sale.variableSymbol} Uctenka ${sw.sale.number}", cz.flos.core.EpcQr.bicForIban(iban))
@@ -2142,7 +2296,7 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
         val note = listOfNotNull(sw.sale.serviceType, sw.sale.tableName?.let { tr("Stůl %s", it) }, sw.sale.note.takeIf { it.isNotBlank() }).joinToString(" · ")
         return Receipt(sw.sale.number, created, sw.sale.cashier, sw.toCart(), payment, sw.sale.cashGiven, qr.takeIf { refundOf == null }, copy,
             eet = record?.let(::eetInfo), note = note, epc = epc, eurRate = epc?.let { sw.sale.eurRate }, refundOf = refundOf,
-            parts = if (sw.sale.isMixed) sw.sale.parts else emptyList())
+            parts = if (sw.sale.isMixed) sw.sale.parts else emptyList(), tip = sw.sale.tip)
     }
 
     suspend fun receiptPreview(sw: SaleWithItems): String {
@@ -2167,13 +2321,39 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
         cancelNow(sw, reason)
     }
 
-    private suspend fun cancelNow(sw: SaleWithItems, reason: String) {
+    /**
+     * Whether a receipt can be cancelled as a whole: not when it already is, and not after some of its items were
+     * returned (the money for them would go back twice). Says why when it cannot.
+     */
+    private suspend fun canCancel(id: Long): Boolean {
+        val why = when {
+            salesDao.get(id)?.sale?.cancelled != false -> tr("Účtenka už je stornovaná.")
+            salesDao.refundsOf(id).isNotEmpty() -> tr("Z účtenky už byly vráceny položky. Vraťte i zbylé přes „Vrátit položky“, nebo nejdřív stornujte vratku.")
+            else -> return true
+        }
+        _messages.tryEmit(why)
+        return false
+    }
+
+    /** Cancels the receipt as it is stored now; false (nothing done) when it cannot be cancelled. */
+    private suspend fun cancelNow(shown: SaleWithItems, reason: String): Boolean {
+        if (!closing.add(shown.sale.id)) return false
+        try {
+            if (!canCancel(shown.sale.id)) return false
+            cancelStored(salesDao.get(shown.sale.id) ?: return false, reason)
+            return true
+        } finally {
+            closing.remove(shown.sale.id)
+        }
+    }
+
+    private suspend fun cancelStored(sw: SaleWithItems, reason: String) {
         audit(tr("Storno účtenky %s (%s)", sw.sale.number, Money.format(sw.sale.received)), reason)
         val s = settings.value
         val now = LocalDateTime.now()
         val millis = now.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
         val stornoNumber = flos.settings.nextReceiptNumber(now.year)
-        salesDao.update(sw.sale.copy(cancelled = true, stornoNumber = stornoNumber, cancelledAt = millis))
+        salesDao.update(sw.sale.copy(cancelled = true, stornoNumber = stornoNumber, cancelledAt = millis, uploaded = false))
         // A storno is recorded in EET only when the original sale was (not for invoices or sales before EET was switched on).
         // The storno reverses everything recorded for the sale, including a tip the business kept.
         val recorded = eetDao.forSale(sw.sale.id).filterNot { it.storno }
@@ -2210,10 +2390,13 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
         if (old.paymentMethod == method && !old.isMixed) return@launch
         val oldLabel = if (old.isMixed) old.parts.joinToString(" + ") { tr(it.method.label) + " " + Money.format(it.amount) }
             else tr(old.paymentMethod?.label ?: old.payment)
+        val newReceipt = paymentChangeNeedsNewReceipt(sw, method)
+        if (newReceipt && !canCancel(old.id)) return@launch
         logChange(tr("Účtenka %s: platba změněna z „%s“ na „%s“", old.number, oldLabel, tr(method.label)), reason)
-        if (paymentChangeNeedsNewReceipt(sw, method)) {
-            cancelNow(sw, reason.ifBlank { tr("Změna způsobu platby") })
-            pay(null, sw.toCart(), method, cashGiven = null, table = old.tableName, service = old.serviceType, print = print, kitchen = false)
+        if (newReceipt) {
+            if (!cancelNow(sw, reason.ifBlank { tr("Změna způsobu platby") })) return@launch
+            pay(null, sw.toCart(), method, cashGiven = null, table = old.tableName, service = old.serviceType, print = print, kitchen = false, partOf = old,
+                customer = old.customerId?.let { customerDao.get(it) }, tipGiven = old.tip)
             return@launch
         }
         val s = settings.value
@@ -2250,10 +2433,11 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
     }
 
     /** Wrong items or prices on a paid receipt: storno now, then the same items go back to the cart to be sold again correctly. */
-    fun correctItems(sw: SaleWithItems, reason: String) = viewModelScope.launch {
+    fun correctItems(sw: SaleWithItems, reason: String, onDone: () -> Unit) = viewModelScope.launch {
         if (!allow(cz.flos.core.Permission.STORNO)) return@launch
+        if (!canCancel(sw.sale.id)) return@launch
         logChange(tr("Účtenka %s: oprava položek (storno a nový doklad)", sw.sale.number), reason)
-        cancelNow(sw, reason.ifBlank { tr("Oprava položek") })
+        if (cancelNow(sw, reason.ifBlank { tr("Oprava položek") })) onDone()
     }
 
     // ---- Refunds of single items ----
@@ -2321,12 +2505,13 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
                 at = sw.sale.createdAt, received = sw.sale.received, tip = sw.sale.tip,
                 payment = sw.sale.paymentMethod ?: PaymentMethod.CASH, cashier = sw.sale.cashier, cancelled = sw.sale.cancelled,
                 refund = sw.sale.isRefund, number = sw.sale.number,
-                items = sw.toCart().items.map { item ->
+                parts = if (sw.sale.isMixed) sw.sale.parts else emptyList(), dayAt = sw.sale.dayAt, vat = sw.toCart().vatBreakdown(),
+                items = sw.toCart().let { c -> c.items.zip(c.lineTotals) }.map { (item, amount) ->
                     val product = products[item.productId]
                     cz.flos.core.StatItem(
                         name = product?.name ?: item.name,
                         category = product?.categoryId?.let(categories::get)?.name ?: tr("Bez kategorie"),
-                        quantity = item.quantity, total = item.total,
+                        quantity = item.quantity, total = amount,
                     )
                 },
             )
@@ -2337,14 +2522,14 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
 
     suspend fun statistics(from: LocalDate, to: LocalDate): cz.flos.core.Statistics {
         val days = java.time.temporal.ChronoUnit.DAYS.between(from, to) + 1
-        val current = salesDao.between(startOf(from), startOf(to.plusDays(1)))
-        val previous = salesDao.between(startOf(from.minusDays(days)), startOf(from))
+        val current = salesDao.ofDays(startOf(from), startOf(to.plusDays(1)))
+        val previous = salesDao.ofDays(startOf(from.minusDays(days)), startOf(from))
         return cz.flos.core.Statistics.of(statSales(current), from, to, ZoneId.systemDefault(), statSales(previous))
     }
 
     /** Receipt statistics: how many receipts, how big, when, and the largest ones. */
     suspend fun receiptStatistics(from: LocalDate, to: LocalDate): cz.flos.core.ReceiptStatistics {
-        val list = salesDao.between(startOf(from), startOf(to.plusDays(1)))
+        val list = salesDao.ofDays(startOf(from), startOf(to.plusDays(1)))
         return cz.flos.core.ReceiptStatistics.of(statSales(list), from, to, ZoneId.systemDefault())
     }
 
@@ -2378,9 +2563,9 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
         }
 
     /** The categories counted as pizza: chosen in the settings, else those whose name says pizza. */
-    fun pizzaCategoryNames(): Set<String> {
+    fun pizzaCategoryNames(names: List<String> = categories.value.map { it.name }): Set<String> {
         val chosen = settings.value.pizzaCategories.split('|').map { it.trim() }.filter { it.isNotEmpty() }.toSet()
-        return chosen.ifEmpty { categories.value.map { it.name }.filter { cz.flos.core.PizzaCount.looksLikePizza(it) }.toSet() }
+        return chosen.ifEmpty { names.filter { cz.flos.core.PizzaCount.looksLikePizza(it) }.toSet() }
     }
 
     /** Pizzas on these bills (cancelled ones left out); a half counts 0.5. */
@@ -2390,19 +2575,6 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
         if (cats.isEmpty()) return@withContext 0.0
         val pizza = catalog.allProducts().filter { it.categoryId in cats }.map { it.id }.toSet()
         cz.flos.core.Qty.norm(sales.filter { !it.sale.cancelled }.sumOf { sw -> sw.toCart().items.filter { it.productId in pizza }.sumOf { it.quantity } })
-    }
-
-    /** Pizzas made: [paid] receipts plus the parked bills of [parked] by parking. */
-    private suspend fun pizzaCount(paid: List<SaleWithItems>, parked: List<SaleWithItems>) = cz.flos.core.PizzaCount(
-        sold = pizzaQty(paid),
-        parkedQr = pizzaQty(parked.filter { it.sale.parkingKind == cz.flos.core.ParkedBills.Kind.QR }),
-        parkedCash = pizzaQty(parked.filter { it.sale.parkingKind == cz.flos.core.ParkedBills.Kind.CASH }),
-    )
-
-    /** Parked bills still unpaid, parked in [from, to). */
-    private fun parkedIn(from: Long, to: Long?) = parkedBills.value.filter { sw ->
-        val at = sw.sale.openedAt ?: sw.sale.createdAt
-        at >= from && (to == null || at < to)
     }
 
     // ---- EET ----
@@ -2443,57 +2615,26 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
         val zone = ZoneId.systemDefault()
         val from = date.atStartOfDay(zone).toInstant().toEpochMilli()
         val to = date.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
-        val touching = salesDao.touching(from, to)
-        fun dayOf(s: SaleEntity) = s.openedAt ?: s.createdAt
-        val day = touching.filter { dayOf(it.sale) in from until to }
-        // Opened on an earlier day, paid today (any payment), or its bank money came today.
-        val confirmedToday = bankDao.confirmedBetween(from, to).filter { dayOf(it) < from }
-        val older = (touching.map { it.sale }.filter { dayOf(it) < from && it.createdAt in from until to && !it.cancelled } + confirmedToday)
-            .distinctBy { it.id }
-        val transfers = day.map { it.sale }.filter { it.transferStatus != null && !it.cancelled }
+        // Everything opened, paid, cancelled or confirmed by the bank that day, and every open bill, read at one moment
+        // from the database: a bill paid just now is never both a receipt and a waiting bill.
+        val touched = salesDao.openOrderList() + salesDao.touching(from, to) + salesDao.cancelledBetween(from, to) +
+            bankDao.confirmedBetween(from, to).map { SaleWithItems(it, emptyList()) }
+        // The paid state of a bill wins over the open one, the full one over the one without items.
+        val bills = books(touched.sortedByDescending { (if (it.sale.isPaid) 2 else 0) + if (it.items.isNotEmpty()) 1 else 0 })
         val waitingAll = bankDao.waitingSales()
         val dueBefore = System.currentTimeMillis() - settings.value.transferDueDays * 86_400_000L
-        val summary = cz.flos.core.TransferSummary(
-            confirmedCount = transfers.count { it.transferStatus == TransferStatus.CONFIRMED },
-            confirmed = transfers.filter { it.transferStatus == TransferStatus.CONFIRMED }.sumOf { it.received },
-            waitingCount = transfers.count { it.awaitsTransfer },
-            waiting = transfers.sumOf { it.transferMissing },
-            lateCount = confirmedToday.size,
-            late = confirmedToday.sumOf { it.received },
+        val owed = cz.flos.core.TransferSummary(
             openCount = waitingAll.size,
             open = waitingAll.sumOf { it.transferMissing },
             overdueCount = waitingAll.count { it.createdAt < dueBefore },
             overdue = waitingAll.filter { it.createdAt < dueBefore }.sumOf { it.transferMissing },
         )
-        val sold = itemReport(day)
-        return DailyReport.of(date, day.map { it.toSummary() }).copy(
-            transfers = summary.takeIf { it.isNotEmpty }, parked = parkedWaiting(from, to),
-            items = sold.items, byCategory = sold.byCategory, parkedItems = itemReport(parkedIn(from, to)).items,
-            pizzas = pizzaCount(day.filter { it.sale.status == SaleStatus.PAID.name }, parkedIn(from, to)),
-            olderPaidCount = older.size, olderPaid = older.sumOf { it.received },
+        return cz.flos.core.Books.day(date, from, to, bills, owed).copy(
             shifts = shiftSpans().filter { it.from < to && (it.to ?: Long.MAX_VALUE) >= from }.sortedBy { it.from }.map { sp ->
                 fun t(ms: Long) = LocalDateTime.ofInstant(Instant.ofEpochMilli(ms), zone)
                 cz.flos.core.DayShift(t(sp.from), sp.to?.let(::t), sp.counted, sp.expected)
             },
         )
-    }
-
-    /** Items and categories of [sales] (pieces, cancelled pieces, amounts), as in the shift report. */
-    private suspend fun itemReport(sales: List<SaleWithItems>): cz.flos.core.ShiftReport {
-        val all = catalog.allProducts().associateBy { it.id }
-        val cats = categories.value.associateBy { it.id }
-        val rows = sales.map { sw ->
-            val cart = sw.toCart()
-            cz.flos.core.ShiftSale(
-                total = sw.sale.received - sw.sale.tip, payment = sw.sale.paymentMethod ?: PaymentMethod.CASH,
-                cancelled = sw.sale.cancelled,
-                items = cart.items.map { i ->
-                    cz.flos.core.ShiftItem(i.name, i.quantity, i.gross - i.discount, i.vatRate, all[i.productId]?.categoryId?.let { cats[it]?.name }.orEmpty())
-                },
-            )
-        }
-        val now = LocalDateTime.now()
-        return cz.flos.core.ShiftReport.of(now, now, rows)
     }
 
     /** Opens the e-mail app with a report as plain text, ready to send. */
@@ -2534,16 +2675,27 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
      * "Před každým tiskem se zeptat" on, it waits for the person's answer; [onSkip] runs when they say no
      * (e.g. the cash drawer still opens). Prints started with a print button go straight to the printer.
      */
-    private fun askToPrint(label: String, onSkip: () -> Unit = {}, job: () -> Unit) {
+    private fun askToPrint(label: String, onSkip: () -> Unit = {}, onBack: (() -> Unit)? = null, job: () -> Unit) {
         if (!settings.value.askBeforePrint) { job(); return }
-        synchronized(pendingPrints) { pendingPrints += job to onSkip }
-        _printQuestion.update { it + label }
+        synchronized(pendingPrints) { pendingPrints += PendingPrint(label, job, onSkip, onBack); showPending() }
+    }
+
+    private fun showPending() {
+        _printQuestion.value = pendingPrints.map { it.label }
+        _printBack.value = pendingPrints.any { it.back != null }
+    }
+
+    /** "Zpět": nothing prints and the bill just parked opens in the cart again. Other documents keep waiting for their answer. */
+    fun printGoBack() {
+        val last = synchronized(pendingPrints) {
+            pendingPrints.lastOrNull { it.back != null }?.also { pendingPrints -= it; showPending() }
+        } ?: return
+        last.back?.invoke()
     }
 
     fun answerPrint(print: Boolean) {
-        val jobs = synchronized(pendingPrints) { pendingPrints.toList().also { pendingPrints.clear() } }
-        _printQuestion.value = emptyList()
-        jobs.forEach { (job, skip) -> if (print) job() else skip() }
+        val jobs = synchronized(pendingPrints) { pendingPrints.toList().also { pendingPrints.clear(); showPending() } }
+        jobs.forEach { if (print) it.job() else it.skip() }
     }
 
     /** Opens the Bluetooth link to the main printer early, when a screen that prints is opened. */
@@ -2592,67 +2744,70 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
     }
 
     // ---- Cash drawer and shifts ----
-    /** A shift: from the previous close (or the first sale) to its own close; [to] null = the shift running now. */
     /**
-     * One shift. [parkedFrom] is the previous shift's close: bills parked after it belong to this shift even when they
-     * were parked before its change money or first paid receipt ([from]). Null = from [from].
+     * One shift. [from] is when it was opened; [parkedFrom] is the previous shift's close, and everything after it belongs
+     * to this shift (money that came while the cash box was closed too). Null = a calendar period, not a shift.
      */
     data class ShiftSpan(val from: Long, val to: Long?, val counted: Long? = null, val expected: Long? = null, val cashier: String = "", val parkedFrom: Long? = null)
 
-    /** All shifts, newest first, for "Uzávěrky směn". */
+    /** All shifts, newest first, for "Uzávěrky směn". One runs only after someone opened the cash box. */
     suspend fun shiftSpans(): List<ShiftSpan> = withContext(Dispatchers.IO) {
         val closes = cashDao.allCloses()
-        val out = mutableListOf<ShiftSpan>()
-        var prev = 0L
-        for (c in closes) {
-            // The start is when the shift really began: its change money, else the first sale after the last close.
-            val start = cashDao.firstFloatAfter(prev)?.at?.takeIf { it < c.at } ?: firstSaleAfter(prev, c.at) ?: prev
-            out += ShiftSpan(start, c.at, c.amount, c.expected, c.cashier, parkedFrom = prev)
-            prev = c.at
-        }
-        val runningStart = cashDao.firstFloatAfter(prev)?.at ?: firstSaleAfter(prev, Long.MAX_VALUE)
-        if (runningStart != null) out += ShiftSpan(runningStart, null, parkedFrom = prev)
-        out.reversed()
+        cz.flos.core.Books.spans(closes.map { it.at }, cashDao.openings()) { a, b -> salesDao.firstPaid(a, b) }.map { sp ->
+            val c = sp.close?.let { closes[it] }
+            ShiftSpan(sp.from, sp.to, c?.amount, c?.expected, c?.cashier.orEmpty(), parkedFrom = sp.countFrom - 1)
+        }.reversed()
     }
 
-    private suspend fun firstSaleAfter(from: Long, to: Long): Long? =
-        salesDao.between(from + 1, to).filter { it.sale.status == SaleStatus.PAID.name }.minOfOrNull { it.sale.createdAt }
-
-    /** The closing report of one shift: by document type, payment method, items and category. */
+    /** The closing report of one shift, or of a calendar period: by document type, payment method, items and category. */
     suspend fun shiftReport(span: ShiftSpan): cz.flos.core.ShiftReport = withContext(Dispatchers.IO) {
         val zone = ZoneId.systemDefault()
         val to = span.to ?: System.currentTimeMillis()
-        val sales = salesDao.between(span.from, to + 1).filter { it.sale.status == SaleStatus.PAID.name }
-        val all = catalog.allProducts().associateBy { it.id }
-        val cats = categories.value.associateBy { it.id }
-        val rows = sales.map { sw ->
-            val cart = sw.toCart()
-            cz.flos.core.ShiftSale(
-                total = sw.sale.received - sw.sale.tip, payment = sw.sale.paymentMethod ?: PaymentMethod.CASH,
-                parts = if (sw.sale.isMixed) sw.sale.parts else emptyList(), cancelled = sw.sale.cancelled,
-                at = LocalDateTime.ofInstant(Instant.ofEpochMilli(sw.sale.createdAt), zone), refund = sw.sale.isRefund,
-                cashier = sw.sale.cashier, service = sw.sale.serviceType.orEmpty(),
-                items = cart.items.map { i ->
-                    cz.flos.core.ShiftItem(i.name, i.quantity, i.gross - i.discount, i.vatRate,
-                        all[i.productId]?.categoryId?.let { cats[it]?.name }.orEmpty())
-                },
-            )
-        }
+        val from = span.parkedFrom?.plus(1) ?: span.from
+        // Open bills are read first and paid ones win, so a bill paid at this very moment is in the report exactly once.
+        val open = salesDao.openOrderList()
+        val bills = books(salesDao.touching(from, to + 1) + open)
         fun time(t: Long) = LocalDateTime.ofInstant(Instant.ofEpochMilli(t), zone)
         // Cash in / out of the period, and the cash box opening (change money) and closing (counted).
-        val moves = cashDao.between(span.from - 1, to + 1)
+        val moves = cashDao.between(from, to + 1)
         val cashMoves = moves.filter { it.cashKind != CashKind.CLOSE }
             .map { cz.flos.core.ShiftCashMove(time(it.at), it.cashKind.label, if (it.cashKind == CashKind.OUT) -it.amount else it.amount, it.note) }
-        val float = moves.firstOrNull { it.cashKind == CashKind.FLOAT }
+        val floats = moves.filter { it.cashKind == CashKind.FLOAT }
+        val float = if (span.parkedFrom != null) floats.takeIf { it.isNotEmpty() }?.sumOf { it.amount } else floats.firstOrNull()?.amount
         val close = moves.lastOrNull { it.cashKind == CashKind.CLOSE }
-        val cash = cz.flos.core.ShiftCash(time(float?.at ?: span.from), float?.amount, close?.let { time(it.at) }, close?.amount, close?.expected)
-        cz.flos.core.ShiftReport.of(time(span.from), span.to?.let { time(it) }, rows, cashMoves, cash)
-            .let { r ->
-                // Bills parked since the previous close, so the shift shows the same bills as the parking screens.
-                val pf = minOf(span.parkedFrom ?: span.from, span.from)
-                val parked = parkedIn(pf, span.to)
-                r.copy(parked = parkedWaiting(pf, span.to), parkedItems = itemReport(parked).items, pizzas = pizzaCount(sales, parked))
-            }
+        val cash = cz.flos.core.ShiftCash(time(floats.firstOrNull()?.at ?: span.from), float, close?.let { time(it.at) }, close?.amount, close?.expected)
+        if (span.parkedFrom != null) cz.flos.core.Books.shift(time(span.from), span.to?.let(::time), from, to, bills, cashMoves, cash)
+        else cz.flos.core.Books.period(time(span.from), span.to?.let(::time), from, to, bills, cashMoves, cash)
+    }
+
+    /** Bills as the closing calculation (core Books) needs them; cancelled orders without a receipt are left out. */
+    private suspend fun books(list: List<SaleWithItems>): List<cz.flos.core.BookBill> = withContext(Dispatchers.IO) {
+        val zone = ZoneId.systemDefault()
+        val all = catalog.allProducts().associateBy { it.id }
+        val cats = catalog.allCategories().associateBy { it.id }
+        val pizza = pizzaCategoryNames(cats.values.map { it.name })
+        list.distinctBy { it.sale.id }.filter { it.sale.saleStatus != SaleStatus.VOID }.map { sw ->
+            val s = sw.sale
+            val cart = sw.toCart()
+            fun category(productId: Long) = all[productId]?.categoryId?.let { cats[it]?.name }.orEmpty()
+            val cash = s.isPaid && !s.isMixed && (s.paymentMethod ?: PaymentMethod.CASH) == PaymentMethod.CASH
+            cz.flos.core.BookBill(
+                id = s.id,
+                sale = cz.flos.core.ShiftSale(
+                    total = if (s.isPaid) s.received else s.total, payment = s.paymentMethod ?: PaymentMethod.CASH,
+                    parts = if (s.isMixed) s.parts else emptyList(), cancelled = s.cancelled,
+                    at = LocalDateTime.ofInstant(Instant.ofEpochMilli(s.createdAt), zone), refund = s.isRefund,
+                    cashier = s.cashier, service = s.serviceType.orEmpty(),
+                    items = cart.items.zip(cart.lineTotals).map { (i, amount) -> cz.flos.core.ShiftItem(i.name, i.quantity, amount, i.vatRate, category(i.productId)) },
+                ),
+                openedAt = s.dayAt, paidAt = if (s.isPaid) s.createdAt else null, cancelledAt = s.cancelledAt,
+                parking = if (s.isParked || s.isParkedPart) s.parkingKind else null, part = s.isParkedPart, tip = s.tip,
+                cash = if (s.isMixed) s.cashPart else if (cash) s.received else 0L, cashTip = if (cash) s.tip else 0L,
+                vat = cart.vatBreakdown(), pizzas = Qty.norm(cart.items.filter { category(it.productId) in pizza }.sumOf { it.quantity }),
+                bank = if (s.isPaid && s.transferStatus != null) cz.flos.core.BookBank(s.transferDue, s.transferMissing,
+                    s.transferStatus == TransferStatus.CONFIRMED, s.bankConfirmedAt) else null,
+            )
+        }
     }
 
     fun printShiftReport(r: cz.flos.core.ShiftReport) {
@@ -2661,7 +2816,7 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
     }
 
     /** "Otevřít směnu": the change money put in the drawer at the start. */
-    fun openShift(float: Long) = cashMovement(CashKind.FLOAT, float.coerceAtLeast(1), tr("Otevření směny"))
+    fun openShift(float: Long) = cashMovement(CashKind.FLOAT, float, tr("Otevření směny"))
 
     // ---- Staff rota (Rozpis směn) ----
     val schedule: StateFlow<cz.flos.core.StaffSchedule> = settings.map { cz.flos.core.StaffSchedule.parse(it.staffScheduleJson) }
@@ -2682,29 +2837,43 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
 
     fun cashMovement(kind: CashKind, amount: Long, note: String) = viewModelScope.launch {
         if (!allow(cz.flos.core.Permission.CASH_MOVES)) return@launch
-        if (amount <= 0) return@launch
-        cashDao.insert(CashMovementEntity(at = System.currentTimeMillis(), kind = kind.name, amount = amount, note = note.trim(),
-            cashier = settings.value.cashier))
+        // A shift can be opened with an empty drawer; the other moves need an amount.
+        if (amount < 0 || amount == 0L && kind != CashKind.FLOAT) return@launch
+        // Two quick taps on "Otevřít" open one shift only.
+        if (kind == CashKind.FLOAT) openLock.withLock { if (readCashState().isOpen) return@launch else insertMove(kind, amount, note) }
+        else insertMove(kind, amount, note)
         if (settings.value.openDrawer) openDrawer()
         _messages.tryEmit(tr("%s: %s", tr(kind.label), Money.format(amount)))
     }
 
+    private val openLock = kotlinx.coroutines.sync.Mutex()
+
+    private suspend fun insertMove(kind: CashKind, amount: Long, note: String) {
+        cashDao.insert(CashMovementEntity(at = System.currentTimeMillis(), kind = kind.name, amount = amount, note = note.trim(),
+            cashier = settings.value.cashier))
+    }
+
+    /** The cash box read straight from the database, so a sale paid a moment ago is always in it. */
+    private suspend fun readCashState(): CashState {
+        val close = cashDao.closes(1).first().firstOrNull()
+        val since = close?.at ?: 0L
+        return CashState.of(close, cashDao.since(since).first(), salesDao.cashReceivedSince(since).first(), salesDao.cashRefundedSince(since).first())
+    }
+
     /**
-     * Closes the shift: stores the counted cash next to the expected amount, prints a shift
-     * report and, when [leaveFloat] is above zero, starts the next shift with that change money.
+     * Closes the shift: stores the counted cash next to the expected amount and prints a shift report. The cash box then
+     * stays closed until someone opens it; [leaveFloat] is only remembered and offered as the change money of that opening.
      */
     fun closeShift(counted: Long, leaveFloat: Long) = viewModelScope.launch {
         if (!allow(cz.flos.core.Permission.CLOSE_SHIFT)) return@launch
         val s = settings.value
-        val state = cashState.value
+        val state = readCashState()
         val now = System.currentTimeMillis()
         // The shift that ends now, from its start (or the last close) to now.
         val running = shiftSpans().firstOrNull { it.to == null }
-        val shiftSummary = shiftReport(ShiftSpan(running?.from ?: state.since, now, parkedFrom = running?.parkedFrom))
-        cashDao.insert(CashMovementEntity(at = now, kind = CashKind.CLOSE.name, amount = counted, cashier = s.cashier, expected = state.expected))
-        if (leaveFloat > 0) {
-            cashDao.insert(CashMovementEntity(at = now + 1, kind = CashKind.FLOAT.name, amount = leaveFloat, cashier = s.cashier))
-        }
+        val shiftSummary = shiftReport(ShiftSpan(running?.from ?: salesDao.firstPaid(state.since + 1, now) ?: now, now, parkedFrom = state.since))
+        cashDao.insert(CashMovementEntity(at = now, kind = CashKind.CLOSE.name, amount = counted, cashier = s.cashier, expected = state.expected,
+            note = if (leaveFloat > 0) CashMovementEntity.LEFT + leaveFloat else ""))
         val zone = ZoneId.systemDefault()
         val fmt = java.time.format.DateTimeFormatter.ofPattern("d.M.yyyy HH:mm")
         val layout = ReceiptLayout(s.paperWidth.chars)
@@ -2791,12 +2960,8 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
     // Reads the database directly: this runs from init, before the properties further down exist.
     private suspend fun tillSnapshot(): cz.flos.core.backoffice.BoTillSnapshot {
         val max = cz.flos.core.backoffice.BoTillSnapshot.MAX_LIST
-        val since = cashDao.lastClose().first()
-        val moves = cashDao.since(since).first()
-        val cashSales = salesDao.cashReceivedSince(since).first()
-        val cashRefunds = salesDao.cashRefundedSince(since).first()
-        val cash = CashState(since, moves.filter { it.cashKind == CashKind.FLOAT }.sumOf { it.amount }, cashSales, cashRefunds,
-            moves.filter { it.cashKind == CashKind.IN }.sumOf { it.amount }, moves.filter { it.cashKind == CashKind.OUT }.sumOf { it.amount })
+        val cash = readCashState()
+        val moves = cashDao.since(cash.since).first()
         return cz.flos.core.backoffice.BoTillSnapshot(
             takenAt = System.currentTimeMillis(),
             openOrders = salesDao.openOrders().first().take(max).map { o ->
@@ -2884,6 +3049,7 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
 
     /** Puts the document's items into the cart to be sold, and marks the document as done. */
     fun sellDocument(d: cz.flos.pos.data.DocumentEntity) {
+        setCartAside()
         clearCart()
         _cart.value = d.cart()
         d.customerId?.let { id -> viewModelScope.launch { _customer.value = customerDao.get(id) } }
@@ -2893,6 +3059,7 @@ class PosViewModel(private val flos: FlosContainer) : ViewModel() {
 
     /** Puts the items into the cart without closing the document (to make a new version). */
     fun copyDocument(d: cz.flos.pos.data.DocumentEntity) {
+        setCartAside()
         clearCart()
         _cart.value = d.cart()
         d.customerId?.let { id -> viewModelScope.launch { _customer.value = customerDao.get(id) } }

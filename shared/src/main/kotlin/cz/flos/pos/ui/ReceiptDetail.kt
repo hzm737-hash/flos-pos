@@ -156,7 +156,7 @@ internal fun ReceiptDetailDialog(
                             s.paymentMethod?.let { Info(tr("Platba"), tr(it.label) + (if (s.isForeign) " · " + Money.format(s.payAmount ?: 0, "EUR") else "")) }
                             s.cashGiven?.let { given ->
                                 Info(tr("Přijato hotově"), Money.format(given))
-                                if (given > s.received) Info(tr("Vráceno"), Money.format(given - s.received))
+                                if (given > s.received + s.tip) Info(tr("Vráceno"), Money.format(given - s.received - s.tip))
                             }
                             if (s.tip > 0) Info(tr("Spropitné"), Money.format(s.tip))
                             s.transferStatus?.let { t ->
@@ -209,6 +209,9 @@ internal fun ReceiptDetailDialog(
                     refunds.forEach { r ->
                         LinkRow(tr("Vratka %s", r.sale.number) + " · " + date(r.sale.createdAt), Money.format(r.sale.received)) { onOpenOther(r) }
                     }
+                    if (refunds.isNotEmpty() && s.isPaid && !s.cancelled)
+                        Text(tr("Z účtenky už byly vráceny položky. Vraťte i zbylé přes „Vrátit položky“, nebo nejdřív stornujte vratku."),
+                            style = MaterialTheme.typography.bodySmall)
 
                     // How it looks printed.
                     TextButton(onClick = { showPreview = !showPreview }) {
@@ -235,7 +238,7 @@ internal fun ReceiptDetailDialog(
                         Icon(Icons.Rounded.Edit, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(tr("Upravit"))
                     }
                     if (paidOk && !s.isRefund) OutlinedButton(onClick = { editTip = true }) { Text(tr("Spropitné")) }
-                    if (paidOk) OutlinedButton(onClick = { confirmCancel = true }) {
+                    if (paidOk) OutlinedButton(onClick = { confirmCancel = true }, enabled = related.second.isEmpty()) {
                         Icon(Icons.Rounded.Block, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(tr("Storno"))
                     }
                     if (paidOk && !s.isRefund) OutlinedButton(onClick = { refunding = true }) {
@@ -267,7 +270,7 @@ internal fun ReceiptDetailDialog(
         AmountDialog(
             title = tr("Platba za účtenku %s", s.number),
             label = if (s.isForeign) tr("Přišlo na účet (EUR)") else tr("Přišlo na účet (Kč)"),
-            initial = due,
+            initial = due + if (s.isForeign) 0 else s.tip,
             hint = { amount -> if (amount > due) tr("Spropitné: %s", Money.format(amount - due, cur))
                 else if (amount < due) tr("Chybí: %s", Money.format(due - amount, cur)) else "" },
             onDismiss = { confirmTransfer = false },
@@ -364,7 +367,6 @@ private fun EditReceiptDialog(vm: PosViewModel, sw: SaleWithItems, onDismiss: ()
     val shown = PaymentMethod.entries.filter { it.name !in settings.hiddenPaymentSet || it == s.paymentMethod }
     var method by remember { mutableStateOf(s.paymentMethod ?: PaymentMethod.CASH) }
     var reason by remember { mutableStateOf("") }
-    var print by remember { mutableStateOf(vm.printer.isConfigured(settings)) }
     var newReceipt by remember { mutableStateOf(false) }
     var confirmItems by remember { mutableStateOf(false) }
     LaunchedEffect(method) { newReceipt = vm.paymentChangeNeedsNewReceipt(sw, method) }
@@ -389,10 +391,7 @@ private fun EditReceiptDialog(vm: PosViewModel, sw: SaleWithItems, onDismiss: ()
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 OutlinedTextField(reason, { reason = it }, label = { Text(tr("Důvod (nepovinný)")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(print, { print = it }, enabled = vm.printer.isConfigured(settings))
-                    Text(tr("Vytisknout opravenou účtenku"))
-                }
+                Text(tr("Vytisknout opravenou účtenku") + "?", style = MaterialTheme.typography.titleSmall)
                 HorizontalDivider()
                 Text(tr("Špatné položky nebo ceny?"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 Text(tr("Položky na vydané účtence nejde přepsat. Flos ji stornuje a položky vrátí do košíku, kde je opravíte a znovu zaplatíte."),
@@ -401,15 +400,15 @@ private fun EditReceiptDialog(vm: PosViewModel, sw: SaleWithItems, onDismiss: ()
             }
         },
         confirmButton = {
-            Button(onClick = { vm.changePayment(sw, method, reason, print); onDone() }, enabled = !same) { Text(tr("Uložit změnu")) }
+            PrintButtons(onPrint = { vm.changePayment(sw, method, reason, true); onDone() }, onSkip = { vm.changePayment(sw, method, reason, false); onDone() },
+                onBack = onDismiss, enabled = !same)
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(tr("Zpět")) } },
     )
     if (confirmItems) AlertDialog(
         onDismissRequest = { confirmItems = false },
         title = { Text(tr("Stornovat účtenku %s a opravit položky?", s.number)) },
         text = { Text(tr("Účtenka se stornuje (storno doklad) a její položky se otevřou v košíku. Po opravě ji zaplaťte jako novou.")) },
-        confirmButton = { Button(onClick = { vm.correctItems(sw, reason); confirmItems = false; onItems() }) { Text(tr("Stornovat a opravit")) } },
+        confirmButton = { Button(onClick = { confirmItems = false; vm.correctItems(sw, reason, onItems) }) { Text(tr("Stornovat a opravit")) } },
         dismissButton = { TextButton(onClick = { confirmItems = false }) { Text(tr("Zpět")) } },
     )
 }
