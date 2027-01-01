@@ -80,21 +80,22 @@ fun OrdersScreen(vm: PosViewModel, onEdit: () -> Unit) {
             }
         }
     } else {
-        Column(Modifier.fillMaxSize()) {
-            Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+        LazyVerticalGrid(
+            columns = GridCells.Adaptive(300.dp),
+            contentPadding = PaddingValues(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            // The heading scrolls away with the orders, so they get the whole screen.
+            item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }, key = "head") { Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(tr("Rozvoz a objednávky – čeká na platbu"), style = MaterialTheme.typography.titleLarge)
                     Text(tr("Bez účtenky a bez EET, dokud se nezaplatí. QR platba z lístku se zavře sama, jakmile ji potvrdí banka."),
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Text(Money.format(orders.sumOf { it.sale.total }), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-            }
-            LazyVerticalGrid(
-                columns = GridCells.Adaptive(300.dp),
-                contentPadding = PaddingValues(12.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
+            } }
+            run {
                 items(orders, key = { it.sale.id }) { sw ->
                     val s = sw.sale
                     Card(shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
@@ -140,8 +141,8 @@ fun OrdersScreen(vm: PosViewModel, onEdit: () -> Unit) {
     }
 
     paying?.let { sw ->
-        PaymentDialog(vm, sw.sale.total, title = tr("Objednávka č. %d", sw.sale.orderNumber ?: 0), onDismiss = { paying = null }, listOrder = sw) { method, given ->
-            vm.payOrder(sw, method, given); paying = null
+        PaymentDialog(vm, sw.sale.total, title = tr("Objednávka č. %d", sw.sale.orderNumber ?: 0), onDismiss = { paying = null }, listOrder = sw) { p ->
+            vm.payOrder(sw, p.method, p.given, p.tip, p.print); paying = null
         }
     }
     handing?.let { sw -> HandOverOne(vm, sw, onDismiss = { handing = null }) }

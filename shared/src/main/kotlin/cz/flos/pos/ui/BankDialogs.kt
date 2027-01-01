@@ -83,6 +83,8 @@ fun BankPaymentsDialog(vm: PosViewModel, onDismiss: () -> Unit) {
     val settings by vm.settings.collectAsState()
     val unmatched by vm.unmatchedPayments.collectAsState()
     val waiting by vm.waitingTransfers.collectAsState()
+    val matched by vm.matchedPayments.collectAsState()
+    var hidingOld by remember { mutableStateOf(false) }
     val state by vm.bankState.collectAsState()
     var assigning by remember { mutableStateOf<BankPaymentEntity?>(null) }
     val fmt = remember { SimpleDateFormat("d.M. HH:mm", Locale.forLanguageTag("cs-CZ")) }
@@ -107,6 +109,10 @@ fun BankPaymentsDialog(vm: PosViewModel, onDismiss: () -> Unit) {
                     }
                 }
                 item { Text(tr("Nepřiřazené platby (%d)", unmatched.size), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold) }
+                val old = unmatched.count { it.readAt < System.currentTimeMillis() - HIDE_AFTER_DAYS * 86_400_000L }
+                if (old > 0) item {
+                    OutlinedButton(onClick = { hidingOld = true }) { Text(tr("Skrýt starší než %d dní (%d)", HIDE_AFTER_DAYS, old)) }
+                }
                 if (unmatched.isEmpty()) item { Text(tr("Žádné"), color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 items(unmatched, key = { it.id }) { p ->
                     Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
@@ -128,12 +134,32 @@ fun BankPaymentsDialog(vm: PosViewModel, onDismiss: () -> Unit) {
                 item { Text(tr("Účtenky čekající na platbu (%d)", waiting.size), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold) }
                 if (waiting.isEmpty()) item { Text(tr("Žádné"), color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 items(waiting, key = { "w" + it.id }) { s -> WaitingRow(s, fmt, settings.transferDueDays) }
+                item { HorizontalDivider() }
+                item { Text(tr("Spárované platby (posledních %d)", matched.size), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold) }
+                if (matched.isEmpty()) item { Text(tr("Žádné"), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                items(matched, key = { "m" + it.first.id }) { (p, bill) ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("✓ " + bill.ifBlank { tr("účet už není v pokladně") }, fontWeight = FontWeight.SemiBold)
+                            Text(listOfNotNull(tr("načteno %s", fmt.format(Date(p.readAt))), p.variableSymbol?.let { "VS $it" }, p.counterName).joinToString(" · "),
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Text(Money.format(p.amount), fontWeight = FontWeight.Bold)
+                    }
+                }
             }
         },
         confirmButton = { Button(onClick = { vm.checkBankNow() }, enabled = settings.bankSource != BankSource.OFF) { Text(tr("Zkontrolovat teď")) } },
         dismissButton = { TextButton(onClick = onDismiss) { Text(tr("Zavřít")) } },
     )
 
+    if (hidingOld) AlertDialog(
+        onDismissRequest = { hidingOld = false },
+        title = { Text(tr("Skrýt staré platby?")) },
+        text = { Text(tr("Platby bez účtenky starší než %d dní zmizí z tohoto seznamu. Účtenky ani uzávěrky se nezmění.", HIDE_AFTER_DAYS)) },
+        confirmButton = { Button(onClick = { vm.hideOldPayments(HIDE_AFTER_DAYS); hidingOld = false }) { Text(tr("Skrýt")) } },
+        dismissButton = { TextButton(onClick = { hidingOld = false }) { Text(tr("Zpět")) } },
+    )
     assigning?.let { p ->
         AlertDialog(
             onDismissRequest = { assigning = null },
@@ -152,6 +178,9 @@ fun BankPaymentsDialog(vm: PosViewModel, onDismiss: () -> Unit) {
         )
     }
 }
+
+/** "Skrýt starší": payments without a bill read longer ago than this many days. */
+private const val HIDE_AFTER_DAYS = 7
 
 @Composable
 private fun WaitingRow(s: SaleEntity, fmt: SimpleDateFormat, dueDays: Int) {

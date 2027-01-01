@@ -403,6 +403,8 @@ const EN = {
   'Podle hodin': 'By hour',
   'Podle obsluhy': 'By cashier',
   'Podle provozoven': 'By branch',
+  'Podle pokladen': 'By till',
+  'Zaokrouhlení': 'Rounding',
   'Podle způsobu platby': 'By payment method',
   'Nejprodávanější produkty': 'Best-selling products',
   'Základ': 'Base',

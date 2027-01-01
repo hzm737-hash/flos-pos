@@ -27,6 +27,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -65,7 +66,17 @@ enum class StatsPeriod(val label: String) {
 fun StatsScreen(vm: PosViewModel) {
     var period by rememberSaveable { mutableStateOf(StatsPeriod.WEEK) }
     var stats by remember { mutableStateOf<Statistics?>(null) }
-    val range = remember(period) { period.range() }
+    // Any other period, picked in the calendar (epoch days).
+    var customFrom by rememberSaveable { mutableStateOf<Long?>(null) }
+    var customTo by rememberSaveable { mutableStateOf<Long?>(null) }
+    var picking by remember { mutableStateOf(false) }
+    val range = remember(period, customFrom, customTo) {
+        val f = customFrom; val t = customTo
+        if (f != null && t != null) LocalDate.ofEpochDay(f) to LocalDate.ofEpochDay(t) else period.range()
+    }
+    val settings by vm.settings.collectAsState()
+    val save = cz.flos.pos.LocalPlatform.current.rememberFileSaver("text/html") { ok -> vm.notify(if (ok) tr("Soubor uložen") else tr("Soubor nebyl uložen")) }
+    if (picking) PickRange(customFrom, customTo, onDismiss = { picking = false }) { f, t -> customFrom = f; customTo = t; picking = false }
     LaunchedEffect(range) {
         stats = null
         stats = runCatching { vm.statistics(range.first, range.second) }.getOrNull()
@@ -76,7 +87,13 @@ fun StatsScreen(vm: PosViewModel) {
         item {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(StatsPeriod.entries) { p ->
-                    FilterChip(selected = period == p, onClick = { period = p }, label = { Text(tr(p.label)) }, shape = RoundedCornerShape(50))
+                    FilterChip(selected = customFrom == null && period == p, onClick = { period = p; customFrom = null; customTo = null },
+                        label = { Text(tr(p.label)) }, shape = RoundedCornerShape(50))
+                }
+                item {
+                    val df = DateTimeFormatter.ofPattern("d. M. yyyy")
+                    FilterChip(selected = customFrom != null, onClick = { picking = true }, shape = RoundedCornerShape(50),
+                        label = { Text(if (customFrom == null) tr("Vybrat datum") else if (range.first == range.second) df.format(range.first) else df.format(range.first) + " – " + df.format(range.second)) })
                 }
             }
         }
@@ -96,6 +113,16 @@ fun StatsScreen(vm: PosViewModel) {
                 if (s.tips > 0) Kpi(tr("Spropitné"), Money.format(s.tips))
                 if (s.refunds > 0) Kpi(tr("Vratky"), Money.format(s.refunds))
                 if (s.stornoCount > 0) Kpi(tr("Storna"), s.stornoCount.toString())
+            }
+        }
+        // For the accountant: the takings by VAT rate and by payment method, both with the same total.
+        item {
+            val place = settings.boDeviceName
+            // A company with a DIČ gets the VAT table even when "Plátce DPH" was never switched on.
+            val withVat = settings.vatPayer || settings.business.dic.isNotBlank()
+            VatAndPayments(s, withVat) {
+                val html = cz.flos.core.AccountantPage.html(settings.business.copy(vatPayer = withVat), place, range.first, range.second, s, LocalDate.now())
+                save("prehled-trzeb-${range.first}_${range.second}.html", html.toByteArray(Charsets.UTF_8))
             }
         }
         if (s.byDay.size > 1) item {
@@ -136,6 +163,61 @@ fun StatsScreen(vm: PosViewModel) {
                 RankCard(tr("Podle obsluhy"), s.byCashier)
             }
         }
+    }
+}
+
+/** Takings by VAT rate (base, VAT, with VAT) and by payment method under one total, and the page for the accountant. */
+@Composable
+private fun VatAndPayments(s: Statistics, vatPayer: Boolean, onExport: () -> Unit) {
+    ChartCard(tr("Tržby a DPH")) {
+        if (vatPayer) {
+            TaxRow(tr("Sazba"), tr("Základ daně"), tr("DPH"), tr("Tržby vč. DPH"), head = true)
+            s.byVat.forEach { v -> TaxRow(v.rate.label, Money.format(v.base, ""), Money.format(v.vat, ""), Money.format(v.gross, "")) }
+            if (s.rounding != 0L) TaxRow(tr("Zaokrouhlení"), "", "", Money.format(s.rounding, ""))
+            androidx.compose.material3.HorizontalDivider()
+            TaxRow(tr("Celkem"), Money.format(s.byVat.sumOf { it.base }, ""), Money.format(s.byVat.sumOf { it.vat }, ""), Money.format(s.revenue, ""), bold = true)
+            Spacer(Modifier.height(10.dp))
+        }
+        TaxRow(tr("Způsob platby"), "", tr("Účtenek"), tr("Částka"), head = true)
+        s.byPayment.forEach { p -> TaxRow(tr(p.label), "", cz.flos.core.Qty.format(p.quantity), Money.format(p.amount, "")) }
+        androidx.compose.material3.HorizontalDivider()
+        TaxRow(tr("Celkem"), "", s.receipts.toString(), Money.format(s.revenue, ""), bold = true)
+        if (s.paidLater > 0) Text(tr("Z toho zaplaceno až po konci období: %d účtenek, %s", s.paidLater, Money.format(s.paidLaterAmount)),
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        androidx.compose.material3.OutlinedButton(onClick = onExport, modifier = Modifier.padding(top = 6.dp)) { Text(tr("Uložit stránku pro účetní")) }
+    }
+}
+
+@Composable
+private fun TaxRow(a: String, b: String, c: String, d: String, head: Boolean = false, bold: Boolean = false) {
+    val style = if (head) MaterialTheme.typography.labelMedium else MaterialTheme.typography.bodyMedium
+    val weight = if (head || bold) FontWeight.Bold else FontWeight.Normal
+    val color = if (head) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
+    Row(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+        listOf(a to 1.1f, b to 1f, c to 0.9f, d to 1.1f).forEachIndexed { i, (t, w) ->
+            Text(t, Modifier.weight(w), style = style, fontWeight = weight, color = color,
+                textAlign = if (i == 0) androidx.compose.ui.text.style.TextAlign.Start else androidx.compose.ui.text.style.TextAlign.End)
+        }
+    }
+}
+
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun PickRange(from: Long?, to: Long?, onDismiss: () -> Unit, onPick: (Long, Long) -> Unit) {
+    val state = androidx.compose.material3.rememberDateRangePickerState(
+        initialSelectedStartDateMillis = from?.let { it * 86_400_000L }, initialSelectedEndDateMillis = to?.let { it * 86_400_000L })
+    androidx.compose.material3.DatePickerDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = {
+            androidx.compose.material3.TextButton(enabled = state.selectedStartDateMillis != null, onClick = {
+                val start = state.selectedStartDateMillis!! / 86_400_000L
+                onPick(start, (state.selectedEndDateMillis?.div(86_400_000L) ?: start).coerceAtLeast(start))
+            }) { Text(tr("Zobrazit")) }
+        },
+        dismissButton = { androidx.compose.material3.TextButton(onClick = onDismiss) { Text(tr("Zrušit")) } },
+    ) {
+        androidx.compose.material3.DateRangePicker(state = state, modifier = Modifier.weight(1f),
+            title = { Text(tr("Vyberte den nebo období (od – do)"), Modifier.padding(start = 24.dp, end = 12.dp, top = 16.dp)) })
     }
 }
 

@@ -78,9 +78,17 @@ import kotlinx.serialization.Serializable
     val paymentParts: String? = null,
     /** QR / transfer: WAITING, UNDERPAID or CONFIRMED by the bank. */
     val bankStatus: String? = null,
-)
-@Serializable data class SalesUpload(val sales: List<SaleDto>)
-@Serializable data class UploadResult(val accepted: Int, val updated: Int, val serverTime: Long)
+    /** When the bill was opened (parked); null = when the receipt was issued. The reports count it on that day, like the till. */
+    val openedAt: Long? = null,
+) {
+    val dayAt: Long get() = openedAt ?: createdAt
+    /** Money returned on a receipt of its own; not counted as a receipt. */
+    val isRefund: Boolean get() = received < 0
+}
+/** [refresh] = only correct receipts already stored, never add a new one. */
+@Serializable data class SalesUpload(val sales: List<SaleDto>, val refresh: Boolean = false)
+/** [openedAt] tells the till that this server keeps the day a bill was opened. */
+@Serializable data class UploadResult(val accepted: Int, val updated: Int, val serverTime: Long, val openedAt: Boolean = true)
 
 // ---- Reports ----
 @Serializable data class Amount(val key: String, val amount: Long, val count: Int = 0)
@@ -90,6 +98,8 @@ import kotlinx.serialization.Serializable
     val from: Long, val to: Long, val revenue: Long, val receipts: Int, val cancelled: Int, val averageReceipt: Long,
     val grossMargin: Long?, val byPayment: List<Amount>, val byVat: List<VatRow>, val byDay: List<Amount>, val byHour: List<Amount>,
     val byBranch: List<Amount>, val byCashier: List<Amount>, val topProducts: List<ProductRow>,
+    /** Takings per till; rounding of cash receipts (outside VAT); money returned. */
+    val byDevice: List<Amount> = emptyList(), val rounding: Long = 0, val refunds: Long = 0,
 )
 
 // ---- Attendance ----

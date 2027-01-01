@@ -93,7 +93,11 @@ fun ParkedScreen(vm: PosViewModel, kind: ParkedBills.Kind?, onEdit: () -> Unit) 
     val wanted = ParkedBills.parse(search)
     val shown = if (wanted == null) bills else bills.filter { it.sale.parkedNumber == wanted }
 
-    Column(Modifier.fillMaxSize()) {
+    // A parking opened with bills waiting for money: the bank is asked right away.
+    LaunchedEffect(kind) { vm.checkBankForParking() }
+
+    // Everything above the bills is part of the list, so the whole page moves under the finger.
+    val head: @Composable () -> Unit = { Column(Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text((kind?.let { tr(it.title) } ?: "T-Park") + " – " + tr("čeká na platbu"), style = MaterialTheme.typography.titleLarge)
@@ -131,8 +135,17 @@ fun ParkedScreen(vm: PosViewModel, kind: ParkedBills.Kind?, onEdit: () -> Unit) 
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
         )
-        if (shown.isEmpty() && cancelled.isEmpty()) {
-            Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
+    } }
+    LazyVerticalGrid(
+        modifier = Modifier.fillMaxSize(),
+        columns = GridCells.Adaptive(300.dp),
+        contentPadding = PaddingValues(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item(span = { GridItemSpan(maxLineSpan) }, key = "head") { head() }
+        if (shown.isEmpty() && cancelled.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }, key = "empty") {
+            Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(Icons.Rounded.LocalParking, null, Modifier.size(56.dp), tint = MaterialTheme.colorScheme.outline)
                     Text(if (bills.isEmpty()) tr("Žádné zaparkované účty") else tr("Účet s tímto číslem tu není"), style = MaterialTheme.typography.titleMedium)
@@ -142,12 +155,7 @@ fun ParkedScreen(vm: PosViewModel, kind: ParkedBills.Kind?, onEdit: () -> Unit) 
                     )
                 }
             }
-        } else LazyVerticalGrid(
-            columns = GridCells.Adaptive(300.dp),
-            contentPadding = PaddingValues(12.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
+        } else {
             items(shown, key = { it.sale.id }) { sw ->
                 val s = sw.sale
                 Card(shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
@@ -235,8 +243,8 @@ fun ParkedScreen(vm: PosViewModel, kind: ParkedBills.Kind?, onEdit: () -> Unit) 
 
     paying?.let { sw ->
         PaymentDialog(vm, sw.sale.total, title = tr("Účet %s", sw.sale.parkedLabel.orEmpty()), onDismiss = { paying = null },
-            listOrder = sw) { method, given ->
-            vm.payOrder(sw, method, given); paying = null
+            listOrder = sw) { p ->
+            vm.payOrder(sw, p.method, p.given, p.tip, p.print); paying = null
         }
     }
     cancellingAll?.let { list ->
@@ -327,8 +335,7 @@ private fun ParkedItemsBox(bills: List<SaleWithItems>) {
         colors = CardDefaults.cardColors(containerColor = FlosColors.Basil.copy(alpha = 0.10f))) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(tr("Položky na parkovišti"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = FlosColors.Basil)
-            // Many different items scroll inside the box, so the bills below stay in sight.
-            Column(Modifier.heightIn(max = 200.dp).verticalScroll(rememberScrollState())) { rows.forEach { r ->
+            Column { rows.forEach { r ->
                 Row {
                     Text(r.name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(cz.flos.core.Qty.format(r.qty) + "×", Modifier.widthIn(min = 44.dp), fontWeight = FontWeight.Bold)

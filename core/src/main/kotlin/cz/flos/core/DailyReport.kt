@@ -217,9 +217,7 @@ data class DailyReport(
     companion object {
         fun of(date: LocalDate, sales: List<SaleSummary>): DailyReport {
             val valid = sales.filterNot { it.cancelled }
-            val vat = valid.flatMap { it.vat }.groupBy { it.rate }.map { (rate, lines) ->
-                VatLine(rate, lines.sumOf { it.gross }, lines.sumOf { it.base }, lines.sumOf { it.vat })
-            }.sortedByDescending { it.rate.percent }
+            val vat = VatLine.sum(valid.flatMap { it.vat })
             return DailyReport(
                 date = date,
                 receiptCount = valid.size,

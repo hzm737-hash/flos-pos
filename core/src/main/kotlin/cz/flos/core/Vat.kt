@@ -11,7 +11,14 @@ enum class VatRate(val percent: Int, val label: String) {
     }
 }
 
-data class VatLine(val rate: VatRate, val gross: Long, val base: Long, val vat: Long)
+data class VatLine(val rate: VatRate, val gross: Long, val base: Long, val vat: Long) {
+    companion object {
+        /** One line per rate, highest rate first. */
+        fun sum(lines: List<VatLine>): List<VatLine> = lines.groupBy { it.rate }.map { (rate, l) ->
+            VatLine(rate, l.sumOf { it.gross }, l.sumOf { it.base }, l.sumOf { it.vat })
+        }.sortedByDescending { it.rate.percent }
+    }
+}
 
 object Vat {
     /** Splits a VAT-inclusive amount into base and VAT, rounded to haléře. */

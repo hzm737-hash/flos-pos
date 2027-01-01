@@ -156,7 +156,7 @@ internal fun ReceiptDetailDialog(
                             s.paymentMethod?.let { Info(tr("Platba"), tr(it.label) + (if (s.isForeign) " · " + Money.format(s.payAmount ?: 0, "EUR") else "")) }
                             s.cashGiven?.let { given ->
                                 Info(tr("Přijato hotově"), Money.format(given))
-                                if (given > s.received) Info(tr("Vráceno"), Money.format(given - s.received))
+                                if (given > s.received + s.tip) Info(tr("Vráceno"), Money.format(given - s.received - s.tip))
                             }
                             if (s.tip > 0) Info(tr("Spropitné"), Money.format(s.tip))
                             s.transferStatus?.let { t ->
@@ -270,7 +270,7 @@ internal fun ReceiptDetailDialog(
         AmountDialog(
             title = tr("Platba za účtenku %s", s.number),
             label = if (s.isForeign) tr("Přišlo na účet (EUR)") else tr("Přišlo na účet (Kč)"),
-            initial = due,
+            initial = due + if (s.isForeign) 0 else s.tip,
             hint = { amount -> if (amount > due) tr("Spropitné: %s", Money.format(amount - due, cur))
                 else if (amount < due) tr("Chybí: %s", Money.format(due - amount, cur)) else "" },
             onDismiss = { confirmTransfer = false },
@@ -367,7 +367,6 @@ private fun EditReceiptDialog(vm: PosViewModel, sw: SaleWithItems, onDismiss: ()
     val shown = PaymentMethod.entries.filter { it.name !in settings.hiddenPaymentSet || it == s.paymentMethod }
     var method by remember { mutableStateOf(s.paymentMethod ?: PaymentMethod.CASH) }
     var reason by remember { mutableStateOf("") }
-    var print by remember { mutableStateOf(vm.printer.isConfigured(settings)) }
     var newReceipt by remember { mutableStateOf(false) }
     var confirmItems by remember { mutableStateOf(false) }
     LaunchedEffect(method) { newReceipt = vm.paymentChangeNeedsNewReceipt(sw, method) }
@@ -392,10 +391,7 @@ private fun EditReceiptDialog(vm: PosViewModel, sw: SaleWithItems, onDismiss: ()
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 OutlinedTextField(reason, { reason = it }, label = { Text(tr("Důvod (nepovinný)")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(print, { print = it }, enabled = vm.printer.isConfigured(settings))
-                    Text(tr("Vytisknout opravenou účtenku"))
-                }
+                Text(tr("Vytisknout opravenou účtenku") + "?", style = MaterialTheme.typography.titleSmall)
                 HorizontalDivider()
                 Text(tr("Špatné položky nebo ceny?"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 Text(tr("Položky na vydané účtence nejde přepsat. Flos ji stornuje a položky vrátí do košíku, kde je opravíte a znovu zaplatíte."),
@@ -404,9 +400,9 @@ private fun EditReceiptDialog(vm: PosViewModel, sw: SaleWithItems, onDismiss: ()
             }
         },
         confirmButton = {
-            Button(onClick = { vm.changePayment(sw, method, reason, print); onDone() }, enabled = !same) { Text(tr("Uložit změnu")) }
+            PrintButtons(onPrint = { vm.changePayment(sw, method, reason, true); onDone() }, onSkip = { vm.changePayment(sw, method, reason, false); onDone() },
+                onBack = onDismiss, enabled = !same)
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(tr("Zpět")) } },
     )
     if (confirmItems) AlertDialog(
         onDismissRequest = { confirmItems = false },

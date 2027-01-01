@@ -41,10 +41,10 @@ import cz.flos.core.CzechBankAccount
 import cz.flos.core.Money
 import cz.flos.core.PaymentMethod
 
-/**
- * Takes the payment for [total]. [onConfirm] gets the payment type and, for cash, the amount
- * handed over (or null).
- */
+/** What was chosen in the payment dialog: how, the cash handed over (null = not typed in), the tip on top, and whether to print. */
+data class PayChoice(val method: PaymentMethod, val given: Long?, val tip: Long, val print: Boolean)
+
+/** Takes the payment for [total]: "Tisknout" and "Netisknout" both finish it with a receipt. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PaymentDialog(
@@ -53,12 +53,12 @@ fun PaymentDialog(
     title: String = tr("Platba"),
     onDismiss: () -> Unit,
     /** When set, the dialog also offers a mixed payment (vouchers, card and the rest in cash). */
-    onMixed: ((List<cz.flos.core.PaymentPart>, Long?) -> Unit)? = null,
+    onMixed: ((List<cz.flos.core.PaymentPart>, Long?, Boolean) -> Unit)? = null,
     /** The open order or parked bill being paid from a list (not the cart on the till): its QR keeps the bill's own symbol. */
     listOrder: cz.flos.pos.data.SaleWithItems? = null,
     /** When set, the dialog offers "Zaparkovat" into the QR or the cash parking: kept unpaid with a pre-bill Q-0001 / C-0001 (no receipt, no EET yet). */
     onPark: ((cz.flos.core.ParkedBills.Kind) -> Unit)? = null,
-    onConfirm: (PaymentMethod, Long?) -> Unit,
+    onConfirm: (PayChoice) -> Unit,
 ) {
     val s by vm.settings.collectAsState()
     // Only the buttons the owner left switched on (Settings → Platby); never an empty row.
@@ -83,15 +83,25 @@ fun PaymentDialog(
     ).filter { it.amount > 0 }
     val mixedQr = remember(qrPart, listOrder) { if (restByQr && qrPart > 0) vm.preparePaymentQr(qrPart, listOrder) else null }
     var given by remember { mutableStateOf("") }
-    val qr = remember(total, listOrder) { vm.preparePaymentQr(total, listOrder) }
+    // The tip goes on top of the bill. A payer from abroad adds it in their bank, a mixed payment gets it in the receipt's detail.
+    var tipText by remember { mutableStateOf("") }
+    val foreignPayer by vm.foreignTransfer.collectAsState()
+    val tipHere = !mixed && method != PaymentMethod.INVOICE && !(method == PaymentMethod.QR_TRANSFER && foreignPayer)
+    val tipTyped = Money.parse(tipText)
+    val tipBad = tipHere && tipText.isNotBlank() && (tipTyped == null || tipTyped < 0)
+    val tip = if (tipHere) (tipTyped ?: 0L).coerceAtLeast(0) else 0L
+    val qr = remember(total, tip, listOrder) { vm.preparePaymentQr(total + tip, listOrder) }
+    // QR payment: the guest has shown the paid payment on the phone, so the receipt does not wait for the bank.
+    var seenPaid by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { vm.setForeignTransfer(false); vm.setPaidByHand(false) }
-    val cashDue = Money.roundToCrowns(total)
+    // Everything the guest hands over in cash: the bill in whole crowns and the tip.
+    val cashDue = Money.roundToCrowns(total) + tip
     val givenHaler = Money.parse(given)
     val change = givenHaler?.let { it - cashDue }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(title + " " + Money.format(if (method == PaymentMethod.CASH && !mixed) cashDue else total)) },
+        title = { Text(title + " " + Money.format(if (method == PaymentMethod.CASH && !mixed) cashDue else total + tip)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 PaymentArrivedBanner(vm)
@@ -101,6 +111,12 @@ fun PaymentDialog(
                             label = { Text(tr(m.label)) }, leadingIcon = { Icon(m.icon, null) })
                     }
                     if (onMixed != null && "MIXED" !in s.hiddenPaymentSet) FilterChip(selected = mixed, onClick = { mixed = true }, label = { Text(tr("Kombinovaná")) })
+                }
+                if (tipHere) {
+                    OutlinedTextField(tipText, { tipText = it }, label = { Text(tr("Spropitné (Kč)")) }, singleLine = true, isError = tipBad,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
+                    if (tip > 0) Text(tr("Účet %s + spropitné %s = %s", Money.format(cashDueOf(method, total)), Money.format(tip), Money.format(cashDueOf(method, total) + tip)),
+                        fontWeight = FontWeight.Bold)
                 }
                 if (mixed) {
                     // QR payment needs the account number (Settings); without it the rest is cash as before.
@@ -242,6 +258,10 @@ fun PaymentDialog(
                                 Text(tr("Zákazník naskenuje kód v bankovní aplikaci."), style = MaterialTheme.typography.bodySmall)
                                 qr.variableSymbol?.let { Text("VS: $it", style = MaterialTheme.typography.bodySmall) }
                             }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                FilterChip(selected = !seenPaid, onClick = { seenPaid = false }, label = { Text(tr("Počkat na banku")) })
+                                FilterChip(selected = seenPaid, onClick = { seenPaid = true }, label = { Text(tr("Už zaplaceno (vidím potvrzení)")) })
+                            }
                         }
                     }
                 }
@@ -251,13 +271,14 @@ fun PaymentDialog(
                     Text(tr("Zaparkovat – předúčet, zaplatí později"), style = MaterialTheme.typography.labelLarge)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         cz.flos.core.ParkedBills.Kind.entries.forEach { kind ->
-                            androidx.compose.material3.OutlinedButton(onClick = { onPark(kind) }, modifier = Modifier.weight(1f)) {
+                            androidx.compose.material3.OutlinedButton(onClick = { onPark(kind) }, enabled = tip == 0L, modifier = Modifier.weight(1f)) {
                                 Icon(Icons.Rounded.LocalParking, null)
                                 Text(" " + if (kind == cz.flos.core.ParkedBills.Kind.QR) "QR" else tr("Hotově"), maxLines = 1)
                             }
                         }
                     }
-                    Hint(tr("Vytiskne předúčet s číslem a QR platbou. Účtenka a EET až po zaplacení na parkovišti."))
+                    Hint(if (tip > 0) tr("Spropitné se zadává až při placení zaparkovaného účtu.")
+                        else tr("Vytiskne předúčet s číslem a QR platbou. Účtenka a EET až po zaplacení na parkovišti."))
                 }
             }
         },
@@ -265,38 +286,26 @@ fun PaymentDialog(
             if (mixed) {
                 val ok = cashPart >= 0 && qrPart >= 0 && (!restByQr || s.iban != null) && mixedParts.size >= 2 &&
                     (givenHaler == null || cashPart <= 0 || givenHaler >= cashPart)
-                Button(enabled = ok, onClick = { onMixed?.invoke(mixedParts, givenHaler.takeIf { cashPart > 0 }) }, modifier = Modifier.padding(start = 8.dp)) {
-                    Text(tr("Dokončit"))
-                }
+                PrintButtons(onPrint = { onMixed?.invoke(mixedParts, givenHaler.takeIf { cashPart > 0 }, true) },
+                    onSkip = { onMixed?.invoke(mixedParts, givenHaler.takeIf { cashPart > 0 }, false) }, onBack = onDismiss, enabled = ok)
             } else {
             val enabled = when (method) {
                 PaymentMethod.CASH -> change == null || change >= 0
                 PaymentMethod.QR_TRANSFER, PaymentMethod.BANK_TRANSFER -> s.iban != null
                 else -> true
             }
-            val foreignQr by vm.foreignTransfer.collectAsState()
-            if (method == PaymentMethod.QR_TRANSFER && !foreignQr) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                // The customer shows the paid payment in their bank app: no need to wait for the bank.
-                Button(
-                    enabled = enabled,
-                    onClick = { vm.setPaidByHand(true); onConfirm(method, null) },
-                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = FlosColors.Success),
-                ) { Text(tr("Zaplaceno + tisk")) }
-                androidx.compose.material3.OutlinedButton(
-                    enabled = enabled,
-                    onClick = { vm.setPaidByHand(false); onConfirm(method, null) },
-                ) { Text(tr("Tisk s QR (počkat na banku)")) }
-            } else
-            Button(
-                enabled = enabled,
-                onClick = { onConfirm(method, if (method == PaymentMethod.CASH) givenHaler else null) },
-                modifier = Modifier.padding(start = 8.dp),
-            ) { Text(if (method == PaymentMethod.QR_TRANSFER) tr("Vytisknout účtenku s QR") else tr("Dokončit")) }
+            val finish: (Boolean) -> Unit = { print ->
+                vm.setPaidByHand(method == PaymentMethod.QR_TRANSFER && !foreignPayer && seenPaid)
+                onConfirm(PayChoice(method, if (method == PaymentMethod.CASH) givenHaler else null, tip, print))
+            }
+            PrintButtons(onPrint = { finish(true) }, onSkip = { finish(false) }, onBack = onDismiss, enabled = enabled && !tipBad)
             }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(if (method == PaymentMethod.QR_TRANSFER && !mixed) tr("Zrušit") else tr("Zpět")) } },
     )
 }
+
+/** The bill as it is paid: cash in whole crowns. */
+private fun cashDueOf(method: PaymentMethod, total: Long) = if (method == PaymentMethod.CASH) Money.roundToCrowns(total) else total
 
 @Composable
 private fun Hint(text: String, error: Boolean = false) {

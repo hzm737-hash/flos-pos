@@ -115,6 +115,11 @@ object CsobBc {
     fun startTimestamp(daysBack: Long = 3): String =
         OffsetDateTime.now(ZoneId.of("Europe/Prague")).minusDays(daysBack).withNano(0).format(TS)
 
+    /** The earlier of two timestamps; [b] when [a] cannot be read. */
+    fun earlier(a: String, b: String): String = runCatching {
+        if (OffsetDateTime.parse(a).isBefore(OffsetDateTime.parse(b))) a else b
+    }.getOrDefault(b)
+
     /** An HTTPS client that authenticates with the key and certificate in [keyStore]. */
     class Client(keyStore: KeyStore, keyPassword: CharArray, private val endpoint: String = PROD, private val timeoutMs: Int = 30_000) {
         private val socketFactory: SSLSocketFactory = SSLContext.getInstance("TLS").apply {
@@ -171,9 +176,15 @@ object CsobBc {
     }
 
     /** Incoming payments in a downloaded file: an avízo in MT942, or a statement in a format Flos reads (GPC/ABO, CAMT.053, also zipped). */
-    fun paymentsIn(file: FileDetail, bytes: ByteArray): List<IncomingPayment> {
+    fun paymentsIn(file: FileDetail, bytes: ByteArray): List<IncomingPayment> = read(file, bytes).orEmpty()
+
+    /** Like [paymentsIn], but null for an avízo or a data statement Flos could not read (a PDF statement is simply skipped). */
+    fun read(file: FileDetail, bytes: ByteArray): List<IncomingPayment>? {
         if (Mt942Parser.looksLike(bytes)) return Mt942Parser.parse(bytes)
-        return runCatching { StatementParser.parse(bytes) }.getOrDefault(emptyList())
+        val payments = runCatching { StatementParser.parse(bytes) }.getOrNull()
+        if (!payments.isNullOrEmpty()) return payments
+        if (bytes.size >= 4 && String(bytes, 0, 4, Charsets.ISO_8859_1) == "%PDF" || file.filename.endsWith(".pdf", true)) return emptyList()
+        return if (payments == null || file.type == "AVIZO" && bytes.isNotEmpty() && StatementParser.detect(bytes) == null) null else emptyList()
     }
 
     private fun xml(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")

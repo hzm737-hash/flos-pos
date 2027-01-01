@@ -56,7 +56,7 @@ fun TableOrderDialog(vm: PosViewModel) {
         },
         confirmButton = {
             val autoPrint = vm.settings.collectAsState().value.qrOrderPrint
-            AcceptButtons(tr("Přijmout"), autoPrint, enabled = cart.items.isNotEmpty()) { print -> vm.acceptTableOrder(o, print) }
+            AcceptButtons(tr("Přijmout"), enabled = cart.items.isNotEmpty()) { print -> vm.acceptTableOrder(o, print) }
         },
         dismissButton = { TextButton(onClick = { vm.rejectTableOrder(o) }) { Text(tr("Odmítnout")) } },
     )
@@ -180,7 +180,7 @@ fun WebOrderDialog(vm: PosViewModel) {
                 else -> tr("Přijmout")
             }
             val autoPrint = if (atTable) settingsNow.qrOrderPrint else settingsNow.webOrderPrint
-            AcceptButtons(label, autoPrint, enabled = !custom || customAt != null, onAccept = ::accept)
+            AcceptButtons(label, enabled = !custom || customAt != null, onAccept = ::accept)
         },
         dismissButton = { TextButton(onClick = { rejecting = true }) { Text(tr("Odmítnout")) } },
     )
@@ -343,19 +343,9 @@ internal fun SilenceButton(vm: PosViewModel) {
     }
 }
 
-/**
- * Accepting an incoming order. With printing at once switched on (as before): "Přijmout" prints and
- * "Bez tisku" does not; switched off: "Přijmout" only takes it and "Přijmout a tisknout" prints too.
- */
+/** Accepting an incoming order, printed (red) or not (blue), like every other question about printing. */
 @Composable
-private fun AcceptButtons(label: String, autoPrint: Boolean, enabled: Boolean, onAccept: (Boolean) -> Unit) {
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (autoPrint) {
-            TextButton(onClick = { onAccept(false) }, enabled = enabled) { Text(tr("Bez tisku")) }
-            Button(onClick = { onAccept(true) }, enabled = enabled) { Text(label) }
-        } else {
-            OutlinedButton(onClick = { onAccept(false) }, enabled = enabled) { Text(label) }
-            Button(onClick = { onAccept(true) }, enabled = enabled) { Text(tr("%s a tisknout", label)) }
-        }
-    }
+private fun AcceptButtons(label: String, enabled: Boolean, onAccept: (Boolean) -> Unit) {
+    PrintButtons(onPrint = { onAccept(true) }, onSkip = { onAccept(false) }, enabled = enabled,
+        printLabel = tr("%s a tisknout", label), skipLabel = tr("%s bez tisku", label))
 }

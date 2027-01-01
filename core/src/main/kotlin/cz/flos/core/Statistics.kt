@@ -22,6 +22,8 @@ data class StatSale(
     val parts: List<PaymentPart> = emptyList(),
     /** The day the bill belongs to (when it was opened), as in the day close; [at] = when it was paid. */
     val dayAt: Long = at,
+    /** The receipt split by VAT rate. */
+    val vat: List<VatLine> = emptyList(),
 )
 
 /** Money by payment method, a mixed payment split into its parts, as in the day close; the quantity counts receipts without refunds. */
@@ -53,6 +55,13 @@ data class Statistics(
     val byCashier: List<Ranked>,
     /** The previous period of the same length, for the comparison arrow; null when not given. */
     val previousRevenue: Long? = null,
+    /** Takings by VAT rate, highest rate first; with [rounding] they add up to [revenue]. */
+    val byVat: List<VatLine> = emptyList(),
+    /** What rounding cash receipts to whole crowns added (or took away); it is outside VAT. */
+    val rounding: Long = 0,
+    /** Receipts of bills opened in the period but paid after it ended. */
+    val paidLater: Int = 0,
+    val paidLaterAmount: Long = 0,
 ) {
     val average: Long get() = if (receipts == 0) 0 else revenue / receipts
     val change: Double? get() = previousRevenue?.takeIf { it > 0 }?.let { (revenue - it) * 100.0 / it }
@@ -71,6 +80,9 @@ data class Statistics(
             val hours = LongArray(24)
             valid.forEach { hours[dayOf(it).hour] += it.received }
             val items = valid.flatMap { it.items }
+            val vat = VatLine.sum(valid.flatMap { it.vat })
+            val end = to.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+            val later = normal.filter { it.at >= end }
             fun rank(groups: Map<String, List<StatItem>>) = groups.map { (k, l) -> Ranked(k, Qty.norm(l.sumOf { it.quantity }), l.sumOf { it.total }) }
                 .filter { it.quantity != 0.0 || it.amount != 0L }.sortedByDescending { it.amount }
             return Statistics(
@@ -88,6 +100,10 @@ data class Statistics(
                 byPayment = byPayment(valid).sortedByDescending { it.amount },
                 byCashier = valid.groupBy { it.cashier.ifBlank { "—" } }.map { (c, l) -> Ranked(c, l.size.toDouble(), l.sumOf { it.received }) }.sortedByDescending { it.amount },
                 previousRevenue = previous?.filter { !it.cancelled }?.sumOf { it.received },
+                byVat = vat,
+                rounding = if (vat.isEmpty()) 0 else valid.sumOf { it.received } - vat.sumOf { it.gross },
+                paidLater = later.size,
+                paidLaterAmount = later.sumOf { it.received },
             )
         }
     }

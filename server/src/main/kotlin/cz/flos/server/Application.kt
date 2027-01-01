@@ -587,7 +587,7 @@ private fun Route.salesRoutes(db: Db) {
         val c = call.reader(db)
         val (from, to) = call.range()
         val branch = call.request.queryParameters["branchId"]?.toLongOrNull()
-        call.respond(db.tx { Sales.list(this, c.orgId, from, to, branch, limit = 5000) })
+        call.respond(db.tx { Sales.list(this, c.orgId, from, to, branch, limit = 5000, byOpened = true) })
     }
     get("/reports/summary") {
         val c = call.reader(db)
@@ -663,7 +663,7 @@ private fun Route.deviceRoutes(db: Db, throttle: Throttle) {
         val d = call.device(db)
         val up = call.receive<SalesUpload>()
         if (up.sales.size > 500) throw ApiError(HttpStatusCode.BadRequest, "Nejvýše 500 účtenek najednou")
-        call.respond(db.tx { Sales.ingest(this, d, up.sales) })
+        call.respond(db.tx { Sales.ingest(this, d, up.sales, up.refresh) })
     }
     get("/device/stock") {
         val d = call.device(db)

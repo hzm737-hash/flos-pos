@@ -194,6 +194,11 @@ interface SalesDao {
     @Query("SELECT * FROM sales WHERE status = 'PAID' AND (uploaded = 0 OR createdAt > :recent) ORDER BY createdAt LIMIT 500")
     suspend fun toUpload(recent: Long): List<SaleWithItems>
 
+    /** Receipts already sent, page by page, for the one-time correction in the back office. */
+    @Transaction
+    @Query("SELECT * FROM sales WHERE status = 'PAID' AND uploaded = 1 AND id > :after ORDER BY id LIMIT 300")
+    suspend fun uploadedAfter(after: Long): List<SaleWithItems>
+
     @Query("UPDATE sales SET uploaded = 1 WHERE id IN (:ids)")
     suspend fun markUploaded(ids: List<Long>)
 
